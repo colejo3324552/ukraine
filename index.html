@@ -1,0 +1,207 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ukraine Interactive Map</title>
+
+<link rel="stylesheet"
+href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  font-family: Arial, sans-serif;
+}
+
+header {
+  height: 65px;
+  background: #101827;
+  color: white;
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+header h2 {
+  margin: 0;
+  font-size: 19px;
+}
+
+#status {
+  font-size: 12px;
+  color: #b8c7dc;
+}
+
+#map {
+  width: 100%;
+  height: calc(100vh - 65px);
+  background: #dce5eb;
+}
+
+.leaflet-popup-content {
+  color: #111;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <h2>UKRAINE | INTERACTIVE MAP</h2>
+  <span id="status">Loading map...</span>
+</header>
+
+<div id="map"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+const map = L.map("map", {
+  zoomControl: true,
+  minZoom: 4,
+  maxZoom: 19
+}).setView([48.8, 31.2], 6);
+
+// MAIN MAP: ESRI WORLD TOPOGRAPHIC
+const esri = L.tileLayer(
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+  {
+    maxZoom: 19,
+    attribution: "Tiles © Esri"
+  }
+);
+
+// ALTERNATIVE MAP: OPENSTREETMAP
+const osm = L.tileLayer(
+  "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+  {
+    maxZoom: 19,
+    attribution: "&copy; OpenStreetMap contributors"
+  }
+);
+
+// Start with ESRI
+esri.addTo(map);
+
+let tileErrors = 0;
+
+esri.on("tileerror", () => {
+  tileErrors++;
+
+  if (tileErrors >= 3 && map.hasLayer(esri)) {
+    document.getElementById("status").textContent =
+      "Esri tiles unavailable. Switching to OpenStreetMap...";
+
+    map.removeLayer(esri);
+    osm.addTo(map);
+  }
+});
+
+esri.on("tileload", () => {
+  document.getElementById("status").textContent =
+    "Map loaded · Zoom in for detail";
+});
+
+osm.on("tileload", () => {
+  document.getElementById("status").textContent =
+    "OpenStreetMap loaded · Zoom in for detail";
+});
+
+// COUNTRY OUTLINE
+async function loadUkraineBoundary() {
+  try {
+    const metadataResponse = await fetch(
+      "https://www.geoboundaries.org/api/current/gbOpen/UKR/ADM0/"
+    );
+
+    if (!metadataResponse.ok) {
+      throw new Error("Boundary metadata unavailable");
+    }
+
+    const metadata = await metadataResponse.json();
+
+    const boundaryURL =
+      metadata.simplifiedGeometryGeoJSON ||
+      metadata.gjDownloadURL;
+
+    const boundaryResponse = await fetch(boundaryURL);
+
+    if (!boundaryResponse.ok) {
+      throw new Error("Boundary unavailable");
+    }
+
+    const boundary = await boundaryResponse.json();
+
+    const ukraine = L.geoJSON(boundary, {
+      style: {
+        color: "#1558c0",
+        weight: 3,
+        fillColor: "#3478e5",
+        fillOpacity: 0.12
+      }
+    }).addTo(map);
+
+    ukraine.bindPopup("Ukraine · National boundary");
+
+    document.getElementById("status").textContent =
+      "Map and Ukraine boundary loaded";
+
+  } catch (error) {
+    console.error("Boundary error:", error);
+
+    document.getElementById("status").textContent =
+      "Map loaded · Boundary layer unavailable";
+  }
+}
+
+loadUkraineBoundary();
+
+// MAP CONTROLS
+const baseMaps = {
+  "Esri Topographic": esri,
+  "OpenStreetMap": osm
+};
+
+L.control.layers(baseMaps, null, {
+  collapsed: false
+}).addTo(map);
+
+// SCALE
+L.control.scale({
+  imperial: false,
+  metric: true
+}).addTo(map);
+
+// RESET BUTTON
+const resetButton = L.control({ position: "topright" });
+
+resetButton.onAdd = function() {
+  const button = L.DomUtil.create("button");
+
+  button.innerHTML = "Reset view";
+  button.style.padding = "8px";
+  button.style.cursor = "pointer";
+
+  L.DomEvent.disableClickPropagation(button);
+
+  button.onclick = function() {
+    map.setView([48.8, 31.2], 6);
+  };
+
+  return button;
+};
+
+resetButton.addTo(map);
+
+</script>
+
+</body>
+</html>
