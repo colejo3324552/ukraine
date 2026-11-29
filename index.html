@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ukraine &amp; Surrounding Region — Political &amp; Road Map</title>
+  <title>Ukraine &amp; Surrounding Region — Political &amp; Frontline Map</title>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <style>
     * {
@@ -36,7 +36,7 @@
       top: 14px;
       left: 14px;
       padding: 12px 14px;
-      max-width: 340px;
+      max-width: 350px;
     }
 
     #title-box h1 {
@@ -56,8 +56,8 @@
       bottom: 28px;
       left: 14px;
       padding: 12px 14px;
-      min-width: 245px;
-      max-width: 320px;
+      min-width: 255px;
+      max-width: 330px;
       font-size: 12px;
       line-height: 1.35;
     }
@@ -93,7 +93,7 @@
     .line-swatch {
       width: 16px;
       height: 0;
-      border-top: 2px solid #111827;
+      border-top: 2px solid #111111;
       flex-shrink: 0;
     }
 
@@ -107,10 +107,10 @@
 
     #status-box {
       top: 14px;
-      right: 14px;
+      right: 54px;
       padding: 8px 12px;
       font-size: 12px;
-      max-width: 360px;
+      max-width: 380px;
     }
 
     #status-text {
@@ -129,11 +129,11 @@
   </style>
 </head>
 <body>
-  <div id="map" aria-label="Interactive political and road map of Ukraine and surrounding region"></div>
+  <div id="map" aria-label="Interactive political, road, and frontline map of Ukraine and surrounding region"></div>
 
   <div id="title-box" class="hud-panel">
     <h1>Ukraine &amp; Surrounding Region</h1>
-    <p>Political &amp; road map style (unverified script; generalized regional context only, not live or tactical frontline data).</p>
+    <p>Political &amp; road map with DeepStateMap territorial polygons (unverified browser build).</p>
   </div>
 
   <div id="status-box" class="hud-panel">
@@ -144,18 +144,18 @@
   </div>
 
   <div id="legend-box" class="hud-panel">
-    <h2>Map &amp; Context Key</h2>
+    <h2>Map &amp; Frontline Key</h2>
     <div class="legend-row">
       <span class="swatch" style="background: rgba(52, 127, 193, 0.58);"></span>
-      <span>Ukraine</span>
-    </div>
-    <div class="legend-row">
-      <span class="swatch" style="background: rgba(201, 74, 69, 0.58);"></span>
-      <span>Russia</span>
+      <span>Ukraine / Ukrainian-controlled</span>
     </div>
     <div class="legend-row">
       <span class="swatch" style="background: rgba(201, 74, 69, 0.68);"></span>
-      <span>Crimea (same red as Russia)</span>
+      <span>Russia, Crimea &amp; Russian-occupied</span>
+    </div>
+    <div class="legend-row">
+      <span class="swatch" style="background: rgba(107, 114, 128, 0.52);"></span>
+      <span>Contested / Gray zone (Unknown status)</span>
     </div>
     <div class="legend-row">
       <span class="swatch" style="background: rgba(189, 189, 189, 0.58);"></span>
@@ -165,12 +165,8 @@
       <span class="line-swatch"></span>
       <span>Country &amp; Ukrainian oblast borders</span>
     </div>
-    <div class="legend-row">
-      <span class="swatch" style="background: rgba(120, 120, 120, 0.22); border-style: dashed;"></span>
-      <span>Generalized regional context (affected oblasts, not control map)</span>
-    </div>
-    <div class="legend-note">
-      Reference concepts inspired by Balkan Mapper &amp; DeepStateMap.Live. No live frontline or tactical data is included.
+    <div class="legend-note" id="frontline-source-note">
+      Frontline polygons: loading from DeepStateMap.Live (with GitHub mirror fallback)...
     </div>
   </div>
 
@@ -180,6 +176,11 @@
     const COUNTRIES_GEOJSON_URL = "https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson";
     const OBLASTS_GEOJSON_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson";
 
+    // Primary DeepStateMap latest snapshot endpoint + GitHub daily mirror fallback
+    const DEEPSTATE_DIRECT_URL = "https://deepstatemap.live/api/history/last";
+    const DEEPSTATE_GITHUB_TREE_URL = "https://api.github.com/repos/cyterat/deepstate-map-data/git/trees/main?recursive=1";
+    const DEEPSTATE_GITHUB_RAW_BASE = "https://raw.githubusercontent.com/cyterat/deepstate-map-data/main/";
+
     const COLORS = {
       ukraine: "#347fc1",
       russia: "#c94a45",
@@ -187,25 +188,22 @@
       other: "#bdbdbd",
       border: "#111111",
       oblastBorder: "#111111",
-      affectedOverlay: "#6b7280",
+      occupied: "#c94a45",
+      occupiedLine: "#8f2420",
+      contested: "#6b7280",
+      contestedLine: "#374151",
+      liberated: "#347fc1",
+      liberatedLine: "#1d5fa3",
       countryOpacity: 0.58,
       crimeaOpacity: 0.68,
-      affectedOpacity: 0.22
+      occupiedOpacity: 0.48,
+      contestedOpacity: 0.45,
+      liberatedOpacity: 0.36
     };
-
-    const GENERALIZED_AFFECTED_OBLASTS = new Set([
-      "donetsk",
-      "luhansk",
-      "zaporizhzhia",
-      "zaporozhye",
-      "kherson",
-      "kharkiv",
-      "sumy",
-      "dnipropetrovsk"
-    ]);
 
     const statusMessageEl = document.getElementById("status-message");
     const statusDotEl = document.getElementById("status-dot");
+    const frontlineSourceNoteEl = document.getElementById("frontline-source-note");
 
     function setStatus(msg, color = "#2563eb") {
       statusMessageEl.textContent = msg;
@@ -225,19 +223,22 @@
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
 
-    async function loadGeoJSON(url, label) {
+    async function fetchJSON(url, label) {
       const response = await fetch(url);
       if (!response.ok) {
         throw new Error(`${label} HTTP ${response.status}`);
       }
       const contentType = response.headers.get("content-type") || "";
       const text = await response.text();
-      let data;
       try {
-        data = JSON.parse(text);
-      } catch (err) {
+        return JSON.parse(text);
+      } catch (_err) {
         throw new Error(`${label} returned invalid JSON (content-type: ${contentType || "unknown"})`);
       }
+    }
+
+    async function loadGeoJSON(url, label) {
+      const data = await fetchJSON(url, label);
       if (!data || data.type !== "FeatureCollection" || !Array.isArray(data.features)) {
         throw new Error(`${label} is not a valid GeoJSON FeatureCollection`);
       }
@@ -292,8 +293,6 @@
         /naval/i
       ];
 
-      // Inspect style layer IDs and source-layer names carefully before removing layers
-      // so land borders and roads/rivers are not accidentally dropped.
       const layersToRemove = style.layers.filter((layer) => {
         const id = layer.id || "";
         const sourceLayer = layer["source-layer"] || "";
@@ -413,7 +412,6 @@
     }
 
     function isCrimeaFeature(props = {}) {
-      // Verify actual Natural Earth feature properties rather than relying only on name text.
       const codeCandidates = [
         props.iso_3166_2,
         props.code_hasc,
@@ -459,24 +457,14 @@
     function addOblasts(geojson) {
       const ukraineOblasts = [];
       const crimeaFeatures = [];
-      const generalizedAffectedFeatures = [];
 
       for (const feat of geojson.features) {
         const props = feat.properties || {};
         if (!isUkraineOblastFeature(props)) continue;
 
-        const nameNorm = normalizeStr(props.name || props.name_en || "");
-        const crimea = isCrimeaFeature(props);
-        const affected = Array.from(GENERALIZED_AFFECTED_OBLASTS).some((token) =>
-          nameNorm.includes(token)
-        );
-
         ukraineOblasts.push(feat);
-        if (crimea) {
+        if (isCrimeaFeature(props)) {
           crimeaFeatures.push(feat);
-        }
-        if (affected) {
-          generalizedAffectedFeatures.push(feat);
         }
       }
 
@@ -504,34 +492,7 @@
         });
       }
 
-      if (!map.getSource("generalized-affected-oblasts")) {
-        map.addSource("generalized-affected-oblasts", {
-          type: "geojson",
-          data: { type: "FeatureCollection", features: generalizedAffectedFeatures }
-        });
-      } else {
-        map.getSource("generalized-affected-oblasts").setData({
-          type: "FeatureCollection",
-          features: generalizedAffectedFeatures
-        });
-      }
-
       const beforeId = findFirstSymbolLayerId();
-
-      if (!map.getLayer("generalized-affected-oblasts-fill")) {
-        map.addLayer(
-          {
-            id: "generalized-affected-oblasts-fill",
-            type: "fill",
-            source: "generalized-affected-oblasts",
-            paint: {
-              "fill-color": COLORS.affectedOverlay,
-              "fill-opacity": COLORS.affectedOpacity
-            }
-          },
-          beforeId
-        );
-      }
 
       if (!map.getLayer("crimea-fill")) {
         map.addLayer(
@@ -572,6 +533,237 @@
       }
     }
 
+    function extractDeepStateFeatureCollection(payload) {
+      if (!payload || typeof payload !== "object") {
+        throw new Error("Empty DeepStateMap response");
+      }
+      if (payload.type === "FeatureCollection" && Array.isArray(payload.features)) {
+        return {
+          fc: payload,
+          updatedAt: payload.datetime || payload.createdAt || payload.updatedAt || null
+        };
+      }
+      // DeepStateMap /api/history/last commonly wraps GeoJSON under `map`
+      if (payload.map && payload.map.type === "FeatureCollection" && Array.isArray(payload.map.features)) {
+        return {
+          fc: payload.map,
+          updatedAt: payload.datetime || payload.createdAt || payload.updatedAt || null
+        };
+      }
+      throw new Error("Unexpected DeepStateMap payload structure");
+    }
+
+    function classifyDeepStateFeature(props = {}, sourceHint = "") {
+      const labelText = [
+        props.name,
+        props.title,
+        props.status,
+        props.description
+      ]
+        .map(normalizeStr)
+        .join(" ");
+
+      const fillHex = normalizeStr(props.fill || props["marker-color"] || props.color || "");
+
+      // 1. Contested / gray zone ("Статус невідомий /// Unknown status")
+      if (
+        labelText.includes("невідомий") ||
+        labelText.includes("unknown status") ||
+        labelText.includes("contested") ||
+        labelText.includes("gray zone") ||
+        labelText.includes("grey zone") ||
+        fillHex === "#bca9a9" ||
+        fillHex === "#808080" ||
+        fillHex === "#9e9e9e"
+      ) {
+        return "contested";
+      }
+
+      // 2. Liberated / Ukrainian-controlled ("Звільнено /// Liberated")
+      if (
+        labelText.includes("звільнено") ||
+        labelText.includes("liberated") ||
+        labelText.includes("ukrainian") ||
+        fillHex === "#008000" ||
+        fillHex === "#2e7d32" ||
+        fillHex === "#388e3c" ||
+        fillHex === "#1565c0"
+      ) {
+        return "liberated";
+      }
+
+      // 3. Russian-occupied ("Окуповано /// Occupied", Crimea/ORDLO polygons, or occupied-only GitHub mirror)
+      if (
+        labelText.includes("окуповано") ||
+        labelText.includes("occupied") ||
+        labelText.includes("ордло") ||
+        labelText.includes("crimea") ||
+        labelText.includes("крим") ||
+        fillHex === "#a52a2a" ||
+        fillHex === "#d32f2f" ||
+        fillHex === "#c62828" ||
+        fillHex === "#ff0000" ||
+        sourceHint === "github-occupied-mirror"
+      ) {
+        return "occupied";
+      }
+
+      return "occupied";
+    }
+
+    async function loadDeepStateData() {
+      // Attempt 1: Direct DeepStateMap latest snapshot endpoint (includes occupied, contested, and liberated zones)
+      try {
+        const directPayload = await fetchJSON(DEEPSTATE_DIRECT_URL, "DeepStateMap direct API");
+        const { fc, updatedAt } = extractDeepStateFeatureCollection(directPayload);
+        return {
+          fc,
+          sourceLabel: "DeepStateMap.Live (/api/history/last)",
+          sourceHint: "direct",
+          updatedAt
+        };
+      } catch (directErr) {
+        console.warn("Direct DeepStateMap API failed (likely CORS or network), trying GitHub mirror:", directErr);
+      }
+
+      // Attempt 2: Latest daily GeoJSON from cyterat/deepstate-map-data GitHub mirror
+      const treeData = await fetchJSON(DEEPSTATE_GITHUB_TREE_URL, "DeepState GitHub tree");
+      if (!treeData || !Array.isArray(treeData.tree)) {
+        throw new Error("Invalid GitHub repository tree response");
+      }
+
+      const geojsonFiles = treeData.tree
+        .filter((item) => item.type === "blob" && /^data\/deepstatemap_data_\d+\.geojson$/i.test(item.path))
+        .sort((a, b) => a.path.localeCompare(b.path));
+
+      if (geojsonFiles.length === 0) {
+        throw new Error("No DeepState GeoJSON snapshots found in GitHub mirror");
+      }
+
+      const latestFile = geojsonFiles[geojsonFiles.length - 1];
+      const dateMatch = latestFile.path.match(/(\d{4})(\d{2})(\d{2})/);
+      const formattedDate = dateMatch ? `${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}` : null;
+
+      const mirrorFC = await loadGeoJSON(
+        DEEPSTATE_GITHUB_RAW_BASE + latestFile.path,
+        "DeepState GitHub snapshot"
+      );
+
+      return {
+        fc: mirrorFC,
+        sourceLabel: `cyterat/deepstate-map-data (${latestFile.path.replace("data/", "")})`,
+        sourceHint: "github-occupied-mirror",
+        updatedAt: formattedDate
+      };
+    }
+
+    function addDeepStateFrontlines(fc, sourceHint) {
+      const occupiedFeatures = [];
+      const contestedFeatures = [];
+      const liberatedFeatures = [];
+
+      for (const feat of fc.features) {
+        if (!feat || !feat.geometry) continue;
+        const geomType = feat.geometry.type;
+        if (geomType !== "Polygon" && geomType !== "MultiPolygon") continue;
+
+        const category = classifyDeepStateFeature(feat.properties || {}, sourceHint);
+        if (category === "contested") {
+          contestedFeatures.push(feat);
+        } else if (category === "liberated") {
+          liberatedFeatures.push(feat);
+        } else {
+          occupiedFeatures.push(feat);
+        }
+      }
+
+      const layerSpecs = [
+        {
+          id: "deepstate-liberated",
+          features: liberatedFeatures,
+          fillColor: COLORS.liberated,
+          fillOpacity: COLORS.liberatedOpacity,
+          lineColor: COLORS.liberatedLine,
+          lineWidth: 1.1
+        },
+        {
+          id: "deepstate-occupied",
+          features: occupiedFeatures,
+          fillColor: COLORS.occupied,
+          fillOpacity: COLORS.occupiedOpacity,
+          lineColor: COLORS.occupiedLine,
+          lineWidth: 1.4
+        },
+        {
+          id: "deepstate-contested",
+          features: contestedFeatures,
+          fillColor: COLORS.contested,
+          fillOpacity: COLORS.contestedOpacity,
+          lineColor: COLORS.contestedLine,
+          lineWidth: 1.2
+        }
+      ];
+
+      const beforeId = findFirstSymbolLayerId();
+
+      for (const spec of layerSpecs) {
+        const data = { type: "FeatureCollection", features: spec.features };
+        if (!map.getSource(spec.id)) {
+          map.addSource(spec.id, { type: "geojson", data });
+        } else {
+          map.getSource(spec.id).setData(data);
+        }
+
+        if (!map.getLayer(`${spec.id}-fill`)) {
+          map.addLayer(
+            {
+              id: `${spec.id}-fill`,
+              type: "fill",
+              source: spec.id,
+              paint: {
+                "fill-color": spec.fillColor,
+                "fill-opacity": spec.fillOpacity
+              }
+            },
+            beforeId
+          );
+        }
+
+        if (!map.getLayer(`${spec.id}-outline`)) {
+          map.addLayer(
+            {
+              id: `${spec.id}-outline`,
+              type: "line",
+              source: spec.id,
+              paint: {
+                "line-color": spec.lineColor,
+                "line-width": spec.lineWidth,
+                "line-opacity": 0.9
+              }
+            },
+            beforeId
+          );
+        }
+      }
+
+      // Ensure Crimea and oblast border lines remain crisply visible on top of frontline fills
+      if (map.getLayer("crimea-fill")) {
+        map.moveLayer("crimea-fill", beforeId);
+      }
+      if (map.getLayer("ukraine-oblast-borders")) {
+        map.moveLayer("ukraine-oblast-borders", beforeId);
+      }
+      if (map.getLayer("custom-country-border")) {
+        map.moveLayer("custom-country-border", beforeId);
+      }
+
+      return {
+        occupiedCount: occupiedFeatures.length,
+        contestedCount: contestedFeatures.length,
+        liberatedCount: liberatedFeatures.length
+      };
+    }
+
     function moveLabelsToTop() {
       const style = map.getStyle();
       if (!style || !Array.isArray(style.layers)) return;
@@ -593,17 +785,37 @@
         const countriesData = await loadGeoJSON(COUNTRIES_GEOJSON_URL, "Countries GeoJSON");
         addCountries(countriesData);
         moveLabelsToTop();
-        setStatus("Countries loaded. Loading oblast boundaries...", "#2563eb");
+        setStatus("Countries loaded. Loading oblasts & DeepState frontlines...", "#2563eb");
 
-        try {
-          const oblastsData = await loadGeoJSON(OBLASTS_GEOJSON_URL, "Oblasts GeoJSON");
-          addOblasts(oblastsData);
-          moveLabelsToTop();
-          setStatus("Loaded (unverified build; generalized regional context).", "#16a34a");
-        } catch (oblastErr) {
-          console.warn("Oblast layer failed; keeping country map visible:", oblastErr);
-          moveLabelsToTop();
-          setStatus(`Country map active; oblasts unavailable (${oblastErr.message}).`, "#d97706");
+        const [oblastResult, deepStateResult] = await Promise.allSettled([
+          loadGeoJSON(OBLASTS_GEOJSON_URL, "Oblasts GeoJSON"),
+          loadDeepStateData()
+        ]);
+
+        if (oblastResult.status === "fulfilled") {
+          addOblasts(oblastResult.value);
+        } else {
+          console.warn("Oblast layer failed:", oblastResult.reason);
+        }
+
+        if (deepStateResult.status === "fulfilled") {
+          const { fc, sourceLabel, sourceHint, updatedAt } = deepStateResult.value;
+          const counts = addDeepStateFrontlines(fc, sourceHint);
+          const dateSuffix = updatedAt ? ` | Snapshot: ${updatedAt}` : "";
+          frontlineSourceNoteEl.textContent = `Source: ${sourceLabel}${dateSuffix} (Occupied: ${counts.occupiedCount}, Contested: ${counts.contestedCount}, Liberated: ${counts.liberatedCount}).`;
+        } else {
+          console.warn("DeepStateMap frontline layer failed:", deepStateResult.reason);
+          frontlineSourceNoteEl.textContent = `DeepStateMap data unavailable: ${deepStateResult.reason.message}`;
+        }
+
+        moveLabelsToTop();
+
+        if (oblastResult.status === "fulfilled" && deepStateResult.status === "fulfilled") {
+          setStatus("Loaded with DeepStateMap frontline polygons (unverified build).", "#16a34a");
+        } else if (deepStateResult.status === "fulfilled") {
+          setStatus("Countries & DeepState frontlines active; oblasts unavailable.", "#d97706");
+        } else {
+          setStatus("Countries active; DeepState frontlines failed to load.", "#d97706");
         }
       } catch (countryErr) {
         console.error("Failed to load country GeoJSON:", countryErr);
