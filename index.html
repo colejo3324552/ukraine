@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -96,6 +95,10 @@ html, body {
     <div class="legend-color" style="background:#bdbdbd"></div>
     Other countries
   </div>
+  <div class="legend-item">
+    <div class="legend-color" style="background:#888888"></div>
+    Frontline-affected regions
+  </div>
 </div>
 
 <div id="status">Loading map...</div>
@@ -107,13 +110,13 @@ const COLORS = {
   ukraine: "#347fc1",
   russia: "#c94a45",
   other: "#bdbdbd",
-  borders: "#222222"
+  borders: "#222222",
+  affected: "#888888"
 };
 
 const COUNTRY_URL =
   "https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson";
 
-// Alternative administrative boundary source.
 const OBLAST_URL =
   "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson";
 
@@ -170,15 +173,15 @@ async function loadGeoJSON(url, label) {
     );
   }
 
-  const text = await response.text();
-  const first = text.trimStart().charAt(0);
+  const responseText = await response.text();
+  const first = responseText.trimStart().charAt(0);
 
   if (first !== "{" && first !== "[") {
-    console.error(label + " response:", text.slice(0, 300));
+    console.error(label + " response:", responseText.slice(0, 300));
     throw new Error(label + " did not return JSON.");
   }
 
-  const data = JSON.parse(text);
+  const data = JSON.parse(responseText);
 
   if (
     data.type !== "FeatureCollection" ||
@@ -227,7 +230,7 @@ function getCountryColor(properties) {
 }
 
 // ==========================================
-// MARITIME BOUNDARIES
+// REMOVE MARITIME BOUNDARIES
 // ==========================================
 
 function removeMaritimeBoundaries() {
@@ -235,6 +238,7 @@ function removeMaritimeBoundaries() {
 
   for (const layer of layers) {
     const id = layer.id.toLowerCase();
+
     const sourceLayer = String(
       layer["source-layer"] || ""
     ).toLowerCase();
@@ -301,13 +305,23 @@ function addCountries(data) {
 
   for (const feature of data.features) {
     const properties = feature.properties || {};
-    const name = String(properties.name || "").toLowerCase();
+
+    const name = String(
+      properties.name ||
+      properties.ADMIN ||
+      properties.NAME ||
+      ""
+    ).toLowerCase();
 
     feature.properties.mapColor =
       getCountryColor(properties);
 
     if (name === "ukraine") ukraineFound = true;
-    if (name === "russia") russiaFound = true;
+
+    if (
+      name === "russia" ||
+      name === "russian federation"
+    ) russiaFound = true;
   }
 
   if (!ukraineFound || !russiaFound) {
@@ -360,11 +374,16 @@ function addOblasts(data) {
     const p = feature.properties || {};
 
     const admin = String(
-      p.admin || p.ADMIN || p.geonunit || ""
+      p.admin ||
+      p.ADMIN ||
+      p.geonunit ||
+      ""
     ).toLowerCase();
 
     const iso = String(
-      p.iso_a2 || p.ISO_A2 || ""
+      p.iso_a2 ||
+      p.ISO_A2 ||
+      ""
     ).toUpperCase();
 
     return (
@@ -385,6 +404,21 @@ function addOblasts(data) {
 
   const crimea = [];
   const other = [];
+  const affected = [];
+
+  // Broad regional context only.
+  // These are not exact frontline or territorial-control boundaries.
+  const affectedNames = [
+    "donetsk",
+    "luhansk",
+    "zaporizhzhia",
+    "zaporizhia",
+    "kherson",
+    "kharkiv",
+    "sumy",
+    "dnipropetrovsk",
+    "dnipropetrovsk"
+  ];
 
   for (const feature of ukraineFeatures) {
     const p = feature.properties || {};
@@ -396,13 +430,45 @@ function addOblasts(data) {
       ""
     ).toLowerCase();
 
-    if (name.includes("crimea") || name.includes("krym")) {
+    if (
+      name.includes("crimea") ||
+      name.includes("krym")
+    ) {
       crimea.push(feature);
-    } else {
-      other.push(feature);
+      continue;
+    }
+
+    other.push(feature);
+
+    if (
+      affectedNames.some(region => name.includes(region))
+    ) {
+      affected.push(feature);
     }
   }
 
+  // Add broad affected-region shading beneath oblast borders.
+  map.addSource("affected-regions", {
+    type: "geojson",
+    data: {
+      type: "FeatureCollection",
+      features: affected
+    },
+    maxzoom: 7,
+    tolerance: 0.5
+  });
+
+  map.addLayer({
+    id: "affected-region-fills",
+    type: "fill",
+    source: "affected-regions",
+    paint: {
+      "fill-color": COLORS.affected,
+      "fill-opacity": 0.22
+    }
+  });
+
+  // Administrative boundaries.
   map.addSource("ukraine-oblasts", {
     type: "geojson",
     data: {
@@ -430,6 +496,7 @@ function addOblasts(data) {
     }
   });
 
+  // Crimea remains the same red as Russia.
   if (crimea.length > 0) {
     map.addSource("crimea", {
       type: "geojson",
@@ -459,6 +526,8 @@ function addOblasts(data) {
       }
     });
   }
+
+  console.log("Affected regions shaded:", affected.length);
 }
 
 // ==========================================
@@ -503,6 +572,7 @@ map.on("load", async () => {
       );
 
       addOblasts(oblasts);
+
     } catch (error) {
       console.warn("Oblast data unavailable:", error);
       setStatus("Country map loaded; oblast data unavailable.");
@@ -511,7 +581,10 @@ map.on("load", async () => {
     improveLabels();
     moveLabelsToTop();
 
-    if (status.textContent !== "Country map loaded; oblast data unavailable.") {
+    if (
+      status.textContent !==
+      "Country map loaded; oblast data unavailable."
+    ) {
       setStatus("Map loaded");
     }
 
