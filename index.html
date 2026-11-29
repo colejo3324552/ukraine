@@ -147,14 +147,14 @@
     <h2>Map &amp; Frontline Key</h2>
     <div class="legend-row">
       <span class="swatch" style="background: rgba(52, 127, 193, 0.58);"></span>
-      <span>Ukraine / Ukrainian-controlled</span>
+      <span>Ukraine</span>
     </div>
     <div class="legend-row">
-      <span class="swatch" style="background: rgba(201, 74, 69, 0.68);"></span>
+      <span class="swatch" style="background: rgba(201, 74, 69, 0.58);"></span>
       <span>Russia, Crimea &amp; Russian-occupied</span>
     </div>
     <div class="legend-row">
-      <span class="swatch" style="background: rgba(107, 114, 128, 0.52);"></span>
+      <span class="swatch" style="background: rgba(107, 114, 128, 0.45);"></span>
       <span>Contested / Gray zone (Unknown status)</span>
     </div>
     <div class="legend-row">
@@ -189,16 +189,13 @@
       border: "#111111",
       oblastBorder: "#111111",
       occupied: "#c94a45",
-      occupiedLine: "#8f2420",
+      occupiedLine: "#c94a45",
       contested: "#6b7280",
-      contestedLine: "#374151",
-      liberated: "#347fc1",
-      liberatedLine: "#1d5fa3",
+      contestedLine: "#4b5563",
       countryOpacity: 0.58,
-      crimeaOpacity: 0.68,
-      occupiedOpacity: 0.48,
-      contestedOpacity: 0.45,
-      liberatedOpacity: 0.36
+      crimeaOpacity: 0.58,
+      occupiedOpacity: 0.58,
+      contestedOpacity: 0.45
     };
 
     const statusMessageEl = document.getElementById("status-message");
@@ -494,6 +491,7 @@
 
       const beforeId = findFirstSymbolLayerId();
 
+      // Render Crimea at the exact same opacity and color as Russia without compounding fills
       if (!map.getLayer("crimea-fill")) {
         map.addLayer(
           {
@@ -543,7 +541,6 @@
           updatedAt: payload.datetime || payload.createdAt || payload.updatedAt || null
         };
       }
-      // DeepStateMap /api/history/last commonly wraps GeoJSON under `map`
       if (payload.map && payload.map.type === "FeatureCollection" && Array.isArray(payload.map.features)) {
         return {
           fc: payload.map,
@@ -565,7 +562,18 @@
 
       const fillHex = normalizeStr(props.fill || props["marker-color"] || props.color || "");
 
-      // 1. Contested / gray zone ("Статус невідомий /// Unknown status")
+      // 1. Skip liberated territory ("Звільнено /// Liberated") completely
+      if (
+        labelText.includes("звільнено") ||
+        labelText.includes("liberated") ||
+        fillHex === "#008000" ||
+        fillHex === "#2e7d32" ||
+        fillHex === "#388e3c"
+      ) {
+        return "skip";
+      }
+
+      // 2. Contested / gray zone ("Статус невідомий /// Unknown status")
       if (
         labelText.includes("невідомий") ||
         labelText.includes("unknown status") ||
@@ -579,20 +587,7 @@
         return "contested";
       }
 
-      // 2. Liberated / Ukrainian-controlled ("Звільнено /// Liberated")
-      if (
-        labelText.includes("звільнено") ||
-        labelText.includes("liberated") ||
-        labelText.includes("ukrainian") ||
-        fillHex === "#008000" ||
-        fillHex === "#2e7d32" ||
-        fillHex === "#388e3c" ||
-        fillHex === "#1565c0"
-      ) {
-        return "liberated";
-      }
-
-      // 3. Russian-occupied ("Окуповано /// Occupied", Crimea/ORDLO polygons, or occupied-only GitHub mirror)
+      // 3. Russian-occupied ("Окуповано /// Occupied", ORDLO, or occupied-only GitHub mirror)
       if (
         labelText.includes("окуповано") ||
         labelText.includes("occupied") ||
@@ -612,7 +607,6 @@
     }
 
     async function loadDeepStateData() {
-      // Attempt 1: Direct DeepStateMap latest snapshot endpoint (includes occupied, contested, and liberated zones)
       try {
         const directPayload = await fetchJSON(DEEPSTATE_DIRECT_URL, "DeepStateMap direct API");
         const { fc, updatedAt } = extractDeepStateFeatureCollection(directPayload);
@@ -626,7 +620,6 @@
         console.warn("Direct DeepStateMap API failed (likely CORS or network), trying GitHub mirror:", directErr);
       }
 
-      // Attempt 2: Latest daily GeoJSON from cyterat/deepstate-map-data GitHub mirror
       const treeData = await fetchJSON(DEEPSTATE_GITHUB_TREE_URL, "DeepState GitHub tree");
       if (!treeData || !Array.isArray(treeData.tree)) {
         throw new Error("Invalid GitHub repository tree response");
@@ -660,7 +653,6 @@
     function addDeepStateFrontlines(fc, sourceHint) {
       const occupiedFeatures = [];
       const contestedFeatures = [];
-      const liberatedFeatures = [];
 
       for (const feat of fc.features) {
         if (!feat || !feat.geometry) continue;
@@ -668,10 +660,10 @@
         if (geomType !== "Polygon" && geomType !== "MultiPolygon") continue;
 
         const category = classifyDeepStateFeature(feat.properties || {}, sourceHint);
+        if (category === "skip") continue;
+
         if (category === "contested") {
           contestedFeatures.push(feat);
-        } else if (category === "liberated") {
-          liberatedFeatures.push(feat);
         } else {
           occupiedFeatures.push(feat);
         }
@@ -679,20 +671,12 @@
 
       const layerSpecs = [
         {
-          id: "deepstate-liberated",
-          features: liberatedFeatures,
-          fillColor: COLORS.liberated,
-          fillOpacity: COLORS.liberatedOpacity,
-          lineColor: COLORS.liberatedLine,
-          lineWidth: 1.1
-        },
-        {
           id: "deepstate-occupied",
           features: occupiedFeatures,
           fillColor: COLORS.occupied,
           fillOpacity: COLORS.occupiedOpacity,
           lineColor: COLORS.occupiedLine,
-          lineWidth: 1.4
+          lineWidth: 1.0
         },
         {
           id: "deepstate-contested",
@@ -700,7 +684,7 @@
           fillColor: COLORS.contested,
           fillOpacity: COLORS.contestedOpacity,
           lineColor: COLORS.contestedLine,
-          lineWidth: 1.2
+          lineWidth: 1.1
         }
       ];
 
@@ -738,7 +722,7 @@
               paint: {
                 "line-color": spec.lineColor,
                 "line-width": spec.lineWidth,
-                "line-opacity": 0.9
+                "line-opacity": 0.75
               }
             },
             beforeId
@@ -746,7 +730,7 @@
         }
       }
 
-      // Ensure Crimea and oblast border lines remain crisply visible on top of frontline fills
+      // Keep Crimea at a single uniform red fill so it never stacks darker than Russia
       if (map.getLayer("crimea-fill")) {
         map.moveLayer("crimea-fill", beforeId);
       }
@@ -759,8 +743,7 @@
 
       return {
         occupiedCount: occupiedFeatures.length,
-        contestedCount: contestedFeatures.length,
-        liberatedCount: liberatedFeatures.length
+        contestedCount: contestedFeatures.length
       };
     }
 
@@ -802,7 +785,7 @@
           const { fc, sourceLabel, sourceHint, updatedAt } = deepStateResult.value;
           const counts = addDeepStateFrontlines(fc, sourceHint);
           const dateSuffix = updatedAt ? ` | Snapshot: ${updatedAt}` : "";
-          frontlineSourceNoteEl.textContent = `Source: ${sourceLabel}${dateSuffix} (Occupied: ${counts.occupiedCount}, Contested: ${counts.contestedCount}, Liberated: ${counts.liberatedCount}).`;
+          frontlineSourceNoteEl.textContent = `Source: ${sourceLabel}${dateSuffix} (Occupied: ${counts.occupiedCount}, Contested: ${counts.contestedCount}).`;
         } else {
           console.warn("DeepStateMap frontline layer failed:", deepStateResult.reason);
           frontlineSourceNoteEl.textContent = `DeepStateMap data unavailable: ${deepStateResult.reason.message}`;
