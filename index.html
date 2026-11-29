@@ -9,12 +9,10 @@
   <link
     href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
     rel="stylesheet"
-  />
+  >
 
   <style>
-    * {
-      box-sizing: border-box;
-    }
+    * { box-sizing: border-box; }
 
     html, body {
       margin: 0;
@@ -38,11 +36,11 @@
       z-index: 10;
       padding: 11px 15px;
       border-radius: 5px;
-      background: rgba(255,255,255,0.94);
+      background: rgba(255,255,255,.95);
       color: #222;
       font-size: 17px;
       font-weight: bold;
-      box-shadow: 0 1px 5px rgba(0,0,0,0.25);
+      box-shadow: 0 1px 5px #0004;
     }
 
     .legend {
@@ -52,17 +50,17 @@
       z-index: 10;
       padding: 12px 15px;
       border-radius: 5px;
-      background: rgba(255,255,255,0.94);
+      background: rgba(255,255,255,.95);
       color: #222;
       font-size: 13px;
-      box-shadow: 0 1px 5px rgba(0,0,0,0.25);
+      box-shadow: 0 1px 5px #0004;
     }
 
     .legend-item {
       display: flex;
       align-items: center;
-      margin: 6px 0;
       gap: 8px;
+      margin: 6px 0;
     }
 
     .legend-color {
@@ -78,7 +76,7 @@
       z-index: 10;
       padding: 6px 9px;
       border-radius: 4px;
-      background: rgba(255,255,255,0.9);
+      background: rgba(255,255,255,.9);
       color: #333;
       font-size: 11px;
     }
@@ -87,489 +85,445 @@
 
 <body>
 
-  <div id="map"></div>
+<div id="map"></div>
 
-  <div class="map-title">
-    Ukraine Conflict Map
+<div class="map-title">Ukraine Conflict Map</div>
+
+<div class="legend">
+  <div class="legend-item">
+    <div class="legend-color" style="background:#347fc1"></div>
+    Ukraine
   </div>
-
-  <div class="legend">
-    <div class="legend-item">
-      <div class="legend-color" style="background:#347fc1;"></div>
-      Ukraine
-    </div>
-
-    <div class="legend-item">
-      <div class="legend-color" style="background:#c94a45;"></div>
-      Russia / Crimea
-    </div>
-
-    <div class="legend-item">
-      <div class="legend-color" style="background:#bdbdbd;"></div>
-      Other countries
-    </div>
+  <div class="legend-item">
+    <div class="legend-color" style="background:#c94a45"></div>
+    Russia / Crimea
   </div>
+  <div class="legend-item">
+    <div class="legend-color" style="background:#bdbdbd"></div>
+    Other countries
+  </div>
+</div>
 
-  <div id="status">Loading map...</div>
+<div id="status">Loading map...</div>
 
-  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 
-  <script>
-    // ================================================
-    // CONFIGURATION
-    // ================================================
+<script>
+  // ==========================================
+  // CONFIGURATION
+  // ==========================================
 
-    const COLORS = {
-      ukraine: "#347fc1",
-      russia: "#c94a45",
-      other: "#bdbdbd",
-      borders: "#222222"
-    };
+  const COLORS = {
+    ukraine: "#347fc1",
+    russia: "#c94a45",
+    other: "#bdbdbd",
+    borders: "#222222"
+  };
 
-    const COUNTRY_URL =
-      "https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson";
+  const COUNTRY_URL =
+    "https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson";
 
-    const OBLAST_URL =
-      "https://raw.githubusercontent.com/wmgeolab/geoBoundaries/main/releaseData/gbOpen/UKR/ADM1/geoBoundaries-UKR-ADM1.geojson";
+  const OBLAST_URL =
+    "https://raw.githubusercontent.com/wmgeolab/geoBoundaries/main/releaseData/gbOpen/UKR/ADM1/geoBoundaries-UKR-ADM1.geojson";
 
-    const MAP_STYLE =
-      "https://tiles.openfreemap.org/styles/liberty";
+  const MAP_STYLE =
+    "https://tiles.openfreemap.org/styles/liberty";
 
-    const status = document.getElementById("status");
+  const status = document.getElementById("status");
 
-    function setStatus(message) {
-      status.textContent = message;
+  function setStatus(message) {
+    status.textContent = message;
+  }
+
+  // ==========================================
+  // MAP
+  // ==========================================
+
+  const map = new maplibregl.Map({
+    container: "map",
+    style: MAP_STYLE,
+    center: [31.2, 48.7],
+    zoom: 5,
+    minZoom: 2,
+    maxZoom: 18,
+    fadeDuration: 0,
+    renderWorldCopies: false,
+    maxTileCacheSize: 512,
+    maxTileCacheZoomLevels: 5,
+    attributionControl: true
+  });
+
+  map.addControl(
+    new maplibregl.NavigationControl(),
+    "top-right"
+  );
+
+  map.addControl(
+    new maplibregl.ScaleControl({
+      maxWidth: 120,
+      unit: "metric"
+    }),
+    "bottom-right"
+  );
+
+  // ==========================================
+  // FETCHING
+  // ==========================================
+
+  async function fetchJSON(url) {
+    const response = await fetch(url, {
+      cache: "force-cache"
+    });
+
+    if (!response.ok) {
+      throw new Error(
+        "HTTP " + response.status + " loading " + url
+      );
     }
 
-    // ================================================
-    // MAP INITIALIZATION
-    // ================================================
+    return await response.json();
+  }
 
-    const map = new maplibregl.Map({
-      container: "map",
-      style: MAP_STYLE,
+  // ==========================================
+  // COUNTRY CLASSIFICATION
+  // ==========================================
 
-      center: [31.2, 48.7],
-      zoom: 5,
+  function getCountryColor(properties) {
+    // These are the actual field names in geo-countries.
+    const name = String(
+      properties.name || ""
+    ).trim().toLowerCase();
 
-      minZoom: 2,
-      maxZoom: 18,
+    const iso = String(
+      properties["ISO3166-1-Alpha-3"] || ""
+    ).trim().toUpperCase();
 
-      // Performance settings
-      fadeDuration: 0,
-      refreshExpiredTiles: false,
-      maxTileCacheSize: 512,
-      maxTileCacheZoomLevels: 5,
+    if (name === "ukraine" || iso === "UKR") {
+      return COLORS.ukraine;
+    }
 
-      // Keep map rendering efficient
-      renderWorldCopies: false,
-      trackResize: true,
+    if (
+      name === "russia" ||
+      name === "russian federation" ||
+      iso === "RUS"
+    ) {
+      return COLORS.russia;
+    }
 
-      attributionControl: true
-    });
+    return COLORS.other;
+  }
 
-    map.addControl(
-      new maplibregl.NavigationControl(),
-      "top-right"
-    );
+  // ==========================================
+  // REMOVE MARITIME BOUNDARIES
+  // ==========================================
 
-    map.addControl(
-      new maplibregl.ScaleControl({
-        maxWidth: 120,
-        unit: "metric"
-      }),
-      "bottom-right"
-    );
+  function removeMaritimeBoundaries() {
+    const layers = [...map.getStyle().layers];
 
-    // Prefetch nearby zoom levels to make zooming smoother.
-    map.on("load", () => {
-      if (typeof map.setPrefetchZoomDelta === "function") {
-        map.setPrefetchZoomDelta(2);
-      }
-    });
-
-    // ================================================
-    // COUNTRY PROPERTY HELPERS
-    // ================================================
-
-    function getCountryName(properties) {
-      return String(
-        properties.ADMIN ||
-        properties.name ||
-        properties.NAME ||
-        properties.SOVEREIGNT ||
-        properties.name_en ||
-        ""
+    for (const layer of layers) {
+      const id = layer.id.toLowerCase();
+      const sourceLayer = String(
+        layer["source-layer"] || ""
       ).toLowerCase();
-    }
 
-    function getCountryISO(properties) {
-      return String(
-        properties.ISO_A3 ||
-        properties.ADM0_A3 ||
-        properties.SOV_A3 ||
-        properties.ISO3166_1_Alpha_3 ||
-        ""
-      ).toUpperCase();
-    }
+      const maritime =
+        id.includes("maritime") ||
+        id.includes("marine-boundary") ||
+        id.includes("eez") ||
+        id.includes("territorial-water") ||
+        sourceLayer.includes("maritime") ||
+        sourceLayer.includes("eez");
 
-    function getMapColor(properties) {
-      const name = getCountryName(properties);
-      const iso = getCountryISO(properties);
-
-      if (iso === "UKR" || name === "ukraine") {
-        return COLORS.ukraine;
+      if (maritime && map.getLayer(layer.id)) {
+        map.removeLayer(layer.id);
       }
+    }
+  }
 
+  // ==========================================
+  // ENGLISH LABELS
+  // ==========================================
+
+  function improveLabels() {
+    for (const layer of map.getStyle().layers) {
       if (
-        iso === "RUS" ||
-        name.includes("russia")
+        layer.type !== "symbol" ||
+        !layer.layout ||
+        !layer.layout["text-field"]
       ) {
-        return COLORS.russia;
+        continue;
       }
 
-      return COLORS.other;
-    }
+      try {
+        map.setLayoutProperty(layer.id, "text-field", [
+          "coalesce",
+          ["get", "name:en"],
+          ["get", "name_en"],
+          ["get", "name:latin"],
+          ["get", "name"]
+        ]);
 
-    // ================================================
-    // FETCH DATA
-    // ================================================
-
-    async function fetchGeoJSON(url) {
-      const response = await fetch(url, {
-        cache: "force-cache"
-      });
-
-      if (!response.ok) {
-        throw new Error(
-          "Failed to load map data: " + response.status
-        );
-      }
-
-      return await response.json();
-    }
-
-    // ================================================
-    // BASEMAP CLEANUP
-    // ================================================
-
-    function removeUnwantedBoundaries() {
-      const layers = [...(map.getStyle().layers || [])];
-
-      const unwantedTerms = [
-        "boundary",
-        "admin",
-        "maritime",
-        "marine",
-        "eez",
-        "territorial",
-        "disputed",
-        "political"
-      ];
-
-      for (const layer of layers) {
-        const id = layer.id.toLowerCase();
-
-        const sourceLayer = String(
-          layer["source-layer"] || ""
-        ).toLowerCase();
-
-        const remove = unwantedTerms.some(term =>
-          id.includes(term) ||
-          sourceLayer.includes(term)
+        map.setPaintProperty(
+          layer.id,
+          "text-opacity",
+          1
         );
 
-        if (remove && map.getLayer(layer.id)) {
-          map.removeLayer(layer.id);
-        }
-      }
-    }
-
-    // ================================================
-    // LABEL IMPROVEMENTS
-    // ================================================
-
-    function improveLabels() {
-      const layers = map.getStyle().layers || [];
-
-      for (const layer of layers) {
-        if (layer.type !== "symbol") continue;
-
-        if (layer.layout && layer.layout["text-field"]) {
-          try {
-            map.setLayoutProperty(
-              layer.id,
-              "text-field",
-              [
-                "coalesce",
-                ["get", "name:en"],
-                ["get", "name_en"],
-                ["get", "name:latin"],
-                ["get", "name"]
-              ]
-            );
-          } catch (error) {
-            console.warn(
-              "Could not update label:",
-              layer.id
-            );
-          }
-
-          try {
-            map.setPaintProperty(
-              layer.id,
-              "text-opacity",
-              1
-            );
-
-            map.setPaintProperty(
-              layer.id,
-              "text-halo-color",
-              "#ffffff"
-            );
-
-            map.setPaintProperty(
-              layer.id,
-              "text-halo-width",
-              1.2
-            );
-
-            map.setPaintProperty(
-              layer.id,
-              "text-halo-blur",
-              0.3
-            );
-          } catch (error) {}
-        }
-      }
-    }
-
-    // ================================================
-    // FIND LAYER INSERTION POSITION
-    // ================================================
-
-    function getLayerInsertionPoint() {
-      const layers = map.getStyle().layers || [];
-
-      const preferred = layers.find(layer => {
-        const id = layer.id.toLowerCase();
-
-        return (
-          id.includes("water") ||
-          id.includes("road") ||
-          id.includes("transport") ||
-          id.includes("building") ||
-          id.includes("place") ||
-          id.includes("label") ||
-          layer.type === "symbol"
-        );
-      });
-
-      return preferred ? preferred.id : undefined;
-    }
-
-    // ================================================
-    // ADD COUNTRY DATA
-    // ================================================
-
-    function addCountries(geojson) {
-      setStatus("Drawing countries...");
-
-      geojson.features.forEach(feature => {
-        feature.properties.mapColor =
-          getMapColor(feature.properties || {});
-      });
-
-      map.addSource("world-countries", {
-        type: "geojson",
-        data: geojson,
-
-        // Reduce processing overhead for the large world dataset.
-        maxzoom: 6,
-        tolerance: 0.5,
-        buffer: 0
-      });
-
-      const beforeId = getLayerInsertionPoint();
-
-      map.addLayer({
-        id: "country-fills",
-        type: "fill",
-        source: "world-countries",
-
-        paint: {
-          "fill-color": ["get", "mapColor"],
-          "fill-opacity": 0.58
-        }
-      }, beforeId);
-
-      map.addLayer({
-        id: "country-borders",
-        type: "line",
-        source: "world-countries",
-
-        paint: {
-          "line-color": COLORS.borders,
-
-          "line-width": [
-            "interpolate",
-            ["linear"],
-            ["zoom"],
-            2, 0.55,
-            5, 0.9,
-            8, 1.25,
-            12, 1.7
-          ],
-
-          "line-opacity": 0.95
-        }
-      }, beforeId);
-    }
-
-    // ================================================
-    // ADD UKRAINIAN OBLASTS AND CRIMEA
-    // ================================================
-
-    function addOblasts(geojson) {
-      setStatus("Drawing Ukrainian oblasts...");
-
-      const crimeaFeatures = [];
-      const otherOblasts = [];
-
-      for (const feature of geojson.features) {
-        const values = Object.values(
-          feature.properties || {}
-        ).map(value => String(value).toLowerCase());
-
-        const isCrimea = values.some(value =>
-          value.includes("crimea")
+        map.setPaintProperty(
+          layer.id,
+          "text-halo-color",
+          "#ffffff"
         );
 
-        if (isCrimea) {
-          crimeaFeatures.push(feature);
-        } else {
-          otherOblasts.push(feature);
-        }
+        map.setPaintProperty(
+          layer.id,
+          "text-halo-width",
+          1.2
+        );
+      } catch (error) {
+        console.warn("Label styling issue:", layer.id, error);
       }
+    }
+  }
 
-      const beforeId = map.getLayer("country-borders")
-        ? "country-borders"
-        : undefined;
+  // ==========================================
+  // COUNTRY DATA
+  // ==========================================
 
-      map.addSource("ukraine-oblasts", {
+  function addCountries(data) {
+    if (
+      !data ||
+      !Array.isArray(data.features) ||
+      data.features.length === 0
+    ) {
+      throw new Error("Country GeoJSON contains no features.");
+    }
+
+    let ukraineFound = false;
+    let russiaFound = false;
+
+    for (const feature of data.features) {
+      const properties = feature.properties || {};
+      const name = String(properties.name || "").toLowerCase();
+
+      feature.properties.mapColor =
+        getCountryColor(properties);
+
+      if (name === "ukraine") ukraineFound = true;
+      if (name === "russia") russiaFound = true;
+    }
+
+    console.log("Ukraine found:", ukraineFound);
+    console.log("Russia found:", russiaFound);
+    console.log("Country features:", data.features.length);
+
+    if (!ukraineFound || !russiaFound) {
+      console.warn("One or more expected countries were not found.");
+    }
+
+    map.addSource("world-countries", {
+      type: "geojson",
+      data: data,
+      maxzoom: 5,
+      tolerance: 0.5,
+      buffer: 32
+    });
+
+    // Add fills at the top so they cannot be hidden
+    // behind the basemap's land layers.
+    map.addLayer({
+      id: "country-fills",
+      type: "fill",
+      source: "world-countries",
+      paint: {
+        "fill-color": [
+          "get",
+          "mapColor"
+        ],
+        "fill-opacity": 0.58
+      }
+    });
+
+    // Add country outlines after the fills.
+    map.addLayer({
+      id: "country-borders",
+      type: "line",
+      source: "world-countries",
+      paint: {
+        "line-color": COLORS.borders,
+        "line-width": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          2, 0.55,
+          5, 0.9,
+          8, 1.25,
+          12, 1.7
+        ],
+        "line-opacity": 0.95
+      }
+    });
+  }
+
+  // ==========================================
+  // UKRAINIAN OBLASTS AND CRIMEA
+  // ==========================================
+
+  function addOblasts(data) {
+    if (
+      !data ||
+      !Array.isArray(data.features)
+    ) {
+      throw new Error("Oblast GeoJSON is invalid.");
+    }
+
+    const crimea = [];
+    const otherOblasts = [];
+
+    for (const feature of data.features) {
+      const properties = feature.properties || {};
+
+      const values = Object.values(properties)
+        .map(value => String(value).toLowerCase());
+
+      const isCrimea = values.some(value =>
+        value.includes("crimea") ||
+        value.includes("krym")
+      );
+
+      if (isCrimea) {
+        crimea.push(feature);
+      } else {
+        otherOblasts.push(feature);
+      }
+    }
+
+    console.log("Crimea features:", crimea.length);
+    console.log("Other oblast features:", otherOblasts.length);
+
+    map.addSource("ukraine-oblasts", {
+      type: "geojson",
+      data: {
+        type: "FeatureCollection",
+        features: otherOblasts
+      },
+      maxzoom: 7,
+      tolerance: 0.5,
+      buffer: 32
+    });
+
+    map.addLayer({
+      id: "oblast-borders",
+      type: "line",
+      source: "ukraine-oblasts",
+      paint: {
+        "line-color": "#303030",
+        "line-width": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          4, 0.45,
+          7, 0.85,
+          10, 1.2
+        ],
+        "line-opacity": 0.9
+      }
+    });
+
+    if (crimea.length > 0) {
+      map.addSource("crimea", {
         type: "geojson",
         data: {
           type: "FeatureCollection",
-          features: otherOblasts
+          features: crimea
         },
         maxzoom: 7,
         tolerance: 0.5,
-        buffer: 0
+        buffer: 32
       });
 
       map.addLayer({
-        id: "oblast-borders",
-        type: "line",
-        source: "ukraine-oblasts",
-
+        id: "crimea-fill",
+        type: "fill",
+        source: "crimea",
         paint: {
-          "line-color": "#303030",
-
-          "line-width": [
-            "interpolate",
-            ["linear"],
-            ["zoom"],
-            4, 0.45,
-            7, 0.85,
-            10, 1.2
-          ],
-
-          "line-opacity": 0.9
+          "fill-color": COLORS.russia,
+          "fill-opacity": 0.68
         }
-      }, beforeId);
+      });
 
-      if (crimeaFeatures.length > 0) {
-        map.addSource("crimea", {
-          type: "geojson",
-          data: {
-            type: "FeatureCollection",
-            features: crimeaFeatures
-          },
-          maxzoom: 7,
-          tolerance: 0.5,
-          buffer: 0
-        });
+      map.addLayer({
+        id: "crimea-border",
+        type: "line",
+        source: "crimea",
+        paint: {
+          "line-color": COLORS.borders,
+          "line-width": 1.2,
+          "line-opacity": 1
+        }
+      });
+    } else {
+      console.warn("Crimea was not found in the oblast dataset.");
+    }
+  }
 
-        map.addLayer({
-          id: "crimea-fill",
-          type: "fill",
-          source: "crimea",
+  // ==========================================
+  // RESTORE LABELS ABOVE OUR COUNTRY LAYERS
+  // ==========================================
 
-          paint: {
-            "fill-color": COLORS.russia,
-            "fill-opacity": 0.68
-          }
-        }, beforeId);
+  function moveLabelsToTop() {
+    const symbolLayers = map.getStyle().layers
+      .filter(layer => layer.type === "symbol")
+      .map(layer => layer.id);
 
-        map.addLayer({
-          id: "crimea-border",
-          type: "line",
-          source: "crimea",
-
-          paint: {
-            "line-color": COLORS.borders,
-            "line-width": 1.2,
-            "line-opacity": 1
-          }
-        }, beforeId);
-      } else {
-        console.warn(
-          "Crimea was not identified in the oblast data."
-        );
+    for (const id of symbolLayers) {
+      if (map.getLayer(id)) {
+        map.moveLayer(id);
       }
     }
+  }
 
-    // ================================================
-    // STARTUP
-    // ================================================
+  // ==========================================
+  // STARTUP
+  // ==========================================
 
-    map.on("load", async () => {
-      try {
-        setStatus("Loading map data...");
+  map.on("load", async () => {
+    try {
+      setStatus("Downloading map data...");
 
-        removeUnwantedBoundaries();
-        improveLabels();
+      removeMaritimeBoundaries();
 
-        // Download both datasets at the same time.
-        const [countries, oblasts] = await Promise.all([
-          fetchGeoJSON(COUNTRY_URL),
-          fetchGeoJSON(OBLAST_URL)
-        ]);
+      // Both datasets download simultaneously.
+      const [countries, oblasts] = await Promise.all([
+        fetchJSON(COUNTRY_URL),
+        fetchJSON(OBLAST_URL)
+      ]);
 
-        addCountries(countries);
-        addOblasts(oblasts);
+      setStatus("Drawing countries...");
 
-        improveLabels();
+      addCountries(countries);
+      addOblasts(oblasts);
 
-        setStatus("Map loaded");
+      // Keep city names and other labels readable.
+      improveLabels();
+      moveLabelsToTop();
 
-      } catch (error) {
-        console.error(error);
+      setStatus("Map loaded");
 
-        setStatus(
-          "Map data failed to load. Check console."
-        );
-      }
-    });
+      console.log("Map successfully initialized.");
 
-    map.on("error", event => {
-      console.error(
-        "Map error:",
-        event.error || event
-      );
-    });
+    } catch (error) {
+      console.error("MAP INITIALIZATION ERROR:", error);
 
-  </script>
+      setStatus("ERROR: " + error.message);
+    }
+  });
+
+  map.on("error", event => {
+    console.error("MAP ERROR:", event.error || event);
+  });
+
+</script>
 
 </body>
 </html>
