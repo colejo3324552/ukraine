@@ -3,51 +3,73 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Ukraine Interactive Map</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ukraine War Map</title>
 
-<link rel="stylesheet"
-href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 
 <style>
-* {
-  box-sizing: border-box;
-}
+* { box-sizing: border-box; }
 
 html, body {
   margin: 0;
   height: 100%;
   font-family: Arial, sans-serif;
+  background: #d4d8d0;
 }
 
 header {
-  height: 65px;
-  background: #101827;
+  height: 60px;
+  background: #263344;
   color: white;
-  padding: 12px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  padding: 0 18px;
 }
 
 header h2 {
+  font-size: 18px;
   margin: 0;
-  font-size: 19px;
 }
 
 #status {
   font-size: 12px;
-  color: #b8c7dc;
+  color: #cbd5e1;
 }
 
 #map {
+  height: calc(100vh - 60px);
   width: 100%;
-  height: calc(100vh - 65px);
-  background: #dce5eb;
+  background: #d4d8d0;
+}
+
+.legend {
+  background: rgba(35, 43, 48, .88);
+  color: white;
+  padding: 12px;
+  border-radius: 4px;
+  line-height: 25px;
+  min-width: 180px;
+}
+
+.legend-title {
+  font-size: 17px;
+  font-weight: bold;
+  margin-bottom: 5px;
+}
+
+.swatch {
+  display: inline-block;
+  width: 17px;
+  height: 17px;
+  vertical-align: middle;
+  margin-right: 7px;
+  border: 1px solid #333;
 }
 
 .leaflet-popup-content {
-  color: #111;
+  color: #222;
 }
 </style>
 </head>
@@ -55,151 +77,283 @@ header h2 {
 <body>
 
 <header>
-  <h2>UKRAINE | INTERACTIVE MAP</h2>
-  <span id="status">Loading map...</span>
+  <h2>UKRAINE WAR MAP</h2>
+  <span id="status">Loading geographic data...</span>
 </header>
 
 <div id="map"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
 <script>
+
+// ===================================
+// MAP SETTINGS
+// ===================================
+
 const map = L.map("map", {
   zoomControl: true,
   minZoom: 4,
   maxZoom: 19
-}).setView([48.8, 31.2], 6);
+}).setView([48.8, 34.0], 6);
 
-// MAIN MAP: ESRI WORLD TOPOGRAPHIC
-const esri = L.tileLayer(
-  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+// ===================================
+// CARTOGRAPHIC BASEMAP
+// ===================================
+
+// NOT satellite imagery.
+// This is a road, town, water and terrain map.
+
+const baseMap = L.tileLayer(
+  "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
   {
     maxZoom: 19,
-    attribution: "Tiles © Esri"
+    subdomains: "abcd",
+    attribution: "&copy; OpenStreetMap contributors &copy; CARTO"
   }
-);
+).addTo(map);
 
-// ALTERNATIVE MAP: OPENSTREETMAP
-const osm = L.tileLayer(
-  "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-  {
-    maxZoom: 19,
-    attribution: "&copy; OpenStreetMap contributors"
+// ===================================
+// COUNTRY COLORS
+// ===================================
+
+const countryDataURL =
+"https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson";
+
+let countryLayer;
+let oblastLayer;
+
+function getCountryName(feature) {
+  const p = feature.properties || {};
+
+  return String(
+    p.ADMIN ||
+    p.name ||
+    p.NAME ||
+    p.ADMIN_NAME ||
+    ""
+  ).toLowerCase();
+}
+
+function countryStyle(feature) {
+  const name = getCountryName(feature);
+
+  let fill = "#d2d5cf";
+
+  if (name.includes("ukraine")) {
+    fill = "#3478e5";
   }
-);
 
-// Start with ESRI
-esri.addTo(map);
+  if (
+    name.includes("russia") ||
+    name.includes("russian federation")
+  ) {
+    fill = "#f16b55";
+  }
 
-let tileErrors = 0;
+  return {
+    color: "#343b3b",
+    weight: 1.5,
+    opacity: 1,
+    fillColor: fill,
+    fillOpacity: 0.68
+  };
+}
 
-esri.on("tileerror", () => {
-  tileErrors++;
+async function loadCountries() {
+  try {
+    const response = await fetch(countryDataURL);
 
-  if (tileErrors >= 3 && map.hasLayer(esri)) {
+    if (!response.ok) {
+      throw new Error("Country data unavailable");
+    }
+
+    const data = await response.json();
+
+    if (countryLayer) {
+      map.removeLayer(countryLayer);
+    }
+
+    countryLayer = L.geoJSON(data, {
+      style: countryStyle,
+      onEachFeature: function(feature, layer) {
+        const name = getCountryName(feature);
+
+        layer.bindPopup(
+          "<b>" +
+          name.toUpperCase() +
+          "</b>"
+        );
+      }
+    }).addTo(map);
+
     document.getElementById("status").textContent =
-      "Esri tiles unavailable. Switching to OpenStreetMap...";
+      "Country borders loaded";
 
-    map.removeLayer(esri);
-    osm.addTo(map);
+  } catch (error) {
+    console.error(error);
+
+    document.getElementById("status").textContent =
+      "Country data failed to load";
   }
-});
+}
 
-esri.on("tileload", () => {
-  document.getElementById("status").textContent =
-    "Map loaded · Zoom in for detail";
-});
+// ===================================
+// UKRAINIAN OBLAST BORDERS
+// ===================================
 
-osm.on("tileload", () => {
-  document.getElementById("status").textContent =
-    "OpenStreetMap loaded · Zoom in for detail";
-});
-
-// COUNTRY OUTLINE
-async function loadUkraineBoundary() {
+async function loadOblasts() {
   try {
     const metadataResponse = await fetch(
-      "https://www.geoboundaries.org/api/current/gbOpen/UKR/ADM0/"
+      "https://www.geoboundaries.org/api/current/gbOpen/UKR/ADM1/"
     );
 
     if (!metadataResponse.ok) {
-      throw new Error("Boundary metadata unavailable");
+      throw new Error("Oblast metadata unavailable");
     }
 
     const metadata = await metadataResponse.json();
 
-    const boundaryURL =
+    const url =
       metadata.simplifiedGeometryGeoJSON ||
       metadata.gjDownloadURL;
 
-    const boundaryResponse = await fetch(boundaryURL);
-
-    if (!boundaryResponse.ok) {
-      throw new Error("Boundary unavailable");
+    if (!url) {
+      throw new Error("Oblast download URL missing");
     }
 
-    const boundary = await boundaryResponse.json();
+    const response = await fetch(url);
 
-    const ukraine = L.geoJSON(boundary, {
+    if (!response.ok) {
+      throw new Error("Oblast data unavailable");
+    }
+
+    const data = await response.json();
+
+    oblastLayer = L.geoJSON(data, {
       style: {
-        color: "#1558c0",
-        weight: 3,
-        fillColor: "#3478e5",
-        fillOpacity: 0.12
+        color: "#394c59",
+        weight: 1.1,
+        opacity: 0.85,
+        fillOpacity: 0
       }
     }).addTo(map);
 
-    ukraine.bindPopup("Ukraine · National boundary");
-
     document.getElementById("status").textContent =
-      "Map and Ukraine boundary loaded";
+      "Map ready · Zoom for more detail";
 
   } catch (error) {
-    console.error("Boundary error:", error);
-
-    document.getElementById("status").textContent =
-      "Map loaded · Boundary layer unavailable";
+    console.error("Oblast error:", error);
   }
 }
 
-loadUkraineBoundary();
+// ===================================
+// MAP LEGEND
+// ===================================
 
-// MAP CONTROLS
-const baseMaps = {
-  "Esri Topographic": esri,
-  "OpenStreetMap": osm
+const legend = L.control({
+  position: "bottomleft"
+});
+
+legend.onAdd = function() {
+  const div = L.DomUtil.create("div", "legend");
+
+  div.innerHTML = `
+    <div class="legend-title">MAP LEGEND</div>
+
+    <div>
+      <span class="swatch"
+      style="background:#3478e5"></span>
+      Ukraine
+    </div>
+
+    <div>
+      <span class="swatch"
+      style="background:#f16b55"></span>
+      Russia
+    </div>
+
+    <div>
+      <span class="swatch"
+      style="background:#d2d5cf"></span>
+      Other countries
+    </div>
+
+    <div>
+      <span class="swatch"
+      style="background:#45bce5"></span>
+      Water
+    </div>
+
+    <div>
+      <span class="swatch"
+      style="background:#394c59"></span>
+      Regional borders
+    </div>
+  `;
+
+  return div;
 };
 
-L.control.layers(baseMaps, null, {
-  collapsed: false
-}).addTo(map);
+legend.addTo(map);
 
+// ===================================
+// LAYER CONTROLS
+// ===================================
+
+const overlays = {};
+
+L.control.layers(
+  {
+    "Cartographic Map": baseMap
+  },
+  overlays,
+  {
+    collapsed: false
+  }
+).addTo(map);
+
+// ===================================
 // SCALE
+// ===================================
+
 L.control.scale({
-  imperial: false,
-  metric: true
+  metric: true,
+  imperial: false
 }).addTo(map);
 
-// RESET BUTTON
-const resetButton = L.control({ position: "topright" });
+// ===================================
+// RESET VIEW
+// ===================================
 
-resetButton.onAdd = function() {
+const reset = L.control({
+  position: "topright"
+});
+
+reset.onAdd = function() {
   const button = L.DomUtil.create("button");
 
-  button.innerHTML = "Reset view";
+  button.innerHTML = "Reset Map";
   button.style.padding = "8px";
   button.style.cursor = "pointer";
 
   L.DomEvent.disableClickPropagation(button);
 
   button.onclick = function() {
-    map.setView([48.8, 31.2], 6);
+    map.setView([48.8, 34.0], 6);
   };
 
   return button;
 };
 
-resetButton.addTo(map);
+reset.addTo(map);
+
+// ===================================
+// LOAD DATA
+// ===================================
+
+loadCountries();
+loadOblasts();
 
 </script>
 
