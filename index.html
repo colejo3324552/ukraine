@@ -110,12 +110,12 @@ const COLORS = {
   borders: "#222222"
 };
 
-// Reliable GeoJSON sources.
 const COUNTRY_URL =
   "https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson";
 
+// Alternative administrative boundary source.
 const OBLAST_URL =
-  "https://raw.githubusercontent.com/wmgeolab/geoBoundaries/main/releaseData/gbOpen/UKR/ADM1/geoBoundaries-UKR-ADM1.geojson";
+  "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson";
 
 const status = document.getElementById("status");
 
@@ -154,7 +154,7 @@ map.addControl(
 );
 
 // ==========================================
-// SAFE GEOJSON LOADER
+// GEOJSON LOADER
 // ==========================================
 
 async function loadGeoJSON(url, label) {
@@ -166,51 +166,34 @@ async function loadGeoJSON(url, label) {
 
   if (!response.ok) {
     throw new Error(
-      label + " download failed. HTTP " + response.status
+      label + " failed. HTTP " + response.status
     );
   }
 
   const text = await response.text();
-
-  // Detect HTML or plain-text error responses.
   const first = text.trimStart().charAt(0);
 
   if (first !== "{" && first !== "[") {
-    console.error(label + " returned:", text.slice(0, 300));
-
-    throw new Error(
-      label + " did not return GeoJSON. Check its URL or server response."
-    );
+    console.error(label + " response:", text.slice(0, 300));
+    throw new Error(label + " did not return JSON.");
   }
 
-  let data;
-
-  try {
-    data = JSON.parse(text);
-  } catch (error) {
-    throw new Error(
-      label + " returned invalid JSON: " + error.message
-    );
-  }
+  const data = JSON.parse(text);
 
   if (
     data.type !== "FeatureCollection" ||
     !Array.isArray(data.features)
   ) {
-    throw new Error(label + " is not a valid GeoJSON FeatureCollection.");
+    throw new Error(label + " is not a GeoJSON FeatureCollection.");
   }
 
-  console.log(
-    label + " loaded:",
-    data.features.length,
-    "features"
-  );
+  console.log(label + " features:", data.features.length);
 
   return data;
 }
 
 // ==========================================
-// COUNTRY CLASSIFICATION
+// COUNTRY COLORS
 // ==========================================
 
 function getCountryColor(properties) {
@@ -219,14 +202,14 @@ function getCountryColor(properties) {
     properties.ADMIN ||
     properties.NAME ||
     ""
-  ).trim().toLowerCase();
+  ).toLowerCase();
 
   const iso = String(
     properties["ISO3166-1-Alpha-3"] ||
     properties.ISO_A3 ||
     properties.ADM0_A3 ||
     ""
-  ).trim().toUpperCase();
+  ).toUpperCase();
 
   if (name === "ukraine" || iso === "UKR") {
     return COLORS.ukraine;
@@ -244,7 +227,7 @@ function getCountryColor(properties) {
 }
 
 // ==========================================
-// REMOVE MARITIME BOUNDARIES
+// MARITIME BOUNDARIES
 // ==========================================
 
 function removeMaritimeBoundaries() {
@@ -327,21 +310,15 @@ function addCountries(data) {
     if (name === "russia") russiaFound = true;
   }
 
-  console.log("Ukraine found:", ukraineFound);
-  console.log("Russia found:", russiaFound);
-
   if (!ukraineFound || !russiaFound) {
-    throw new Error(
-      "Country dataset is missing Ukraine or Russia."
-    );
+    throw new Error("Ukraine or Russia missing from country data.");
   }
 
   map.addSource("world-countries", {
     type: "geojson",
     data,
     maxzoom: 5,
-    tolerance: 0.5,
-    buffer: 32
+    tolerance: 0.5
   });
 
   map.addLayer({
@@ -375,29 +352,56 @@ function addCountries(data) {
 }
 
 // ==========================================
-// OBLASTS AND CRIMEA
+// UKRAINE ADMINISTRATIVE BOUNDARIES
 // ==========================================
 
 function addOblasts(data) {
+  const ukraineFeatures = data.features.filter(feature => {
+    const p = feature.properties || {};
+
+    const admin = String(
+      p.admin || p.ADMIN || p.geonunit || ""
+    ).toLowerCase();
+
+    const iso = String(
+      p.iso_a2 || p.ISO_A2 || ""
+    ).toUpperCase();
+
+    return (
+      admin.includes("ukraine") ||
+      iso === "UA"
+    );
+  });
+
+  console.log(
+    "Ukraine administrative features:",
+    ukraineFeatures.length
+  );
+
+  if (ukraineFeatures.length === 0) {
+    console.warn("No Ukraine administrative features found.");
+    return;
+  }
+
   const crimea = [];
   const other = [];
 
-  for (const feature of data.features) {
-    const values = Object.values(
-      feature.properties || {}
-    ).map(value => String(value).toLowerCase());
+  for (const feature of ukraineFeatures) {
+    const p = feature.properties || {};
 
-    if (values.some(value =>
-      value.includes("crimea") ||
-      value.includes("krym")
-    )) {
+    const name = String(
+      p.name ||
+      p.name_en ||
+      p.NAME ||
+      ""
+    ).toLowerCase();
+
+    if (name.includes("crimea") || name.includes("krym")) {
       crimea.push(feature);
     } else {
       other.push(feature);
     }
   }
-
-  console.log("Crimea features:", crimea.length);
 
   map.addSource("ukraine-oblasts", {
     type: "geojson",
@@ -426,15 +430,13 @@ function addOblasts(data) {
     }
   });
 
-  if (crimea.length) {
+  if (crimea.length > 0) {
     map.addSource("crimea", {
       type: "geojson",
       data: {
         type: "FeatureCollection",
         features: crimea
-      },
-      maxzoom: 7,
-      tolerance: 0.5
+      }
     });
 
     map.addLayer({
@@ -456,8 +458,6 @@ function addOblasts(data) {
         "line-width": 1.2
       }
     });
-  } else {
-    console.warn("Crimea was not identified.");
   }
 }
 
@@ -483,27 +483,40 @@ function moveLabelsToTop() {
 
 map.on("load", async () => {
   try {
-    setStatus("Downloading country and oblast data...");
+    setStatus("Loading country data...");
 
-    const [countries, oblasts] = await Promise.all([
-      loadGeoJSON(COUNTRY_URL, "Country data"),
-      loadGeoJSON(OBLAST_URL, "Ukraine oblast data")
-    ]);
-
-    setStatus("Drawing countries...");
+    const countries = await loadGeoJSON(
+      COUNTRY_URL,
+      "Country data"
+    );
 
     removeMaritimeBoundaries();
 
     addCountries(countries);
-    addOblasts(oblasts);
+
+    setStatus("Loading Ukraine administrative boundaries...");
+
+    try {
+      const oblasts = await loadGeoJSON(
+        OBLAST_URL,
+        "Administrative boundary data"
+      );
+
+      addOblasts(oblasts);
+    } catch (error) {
+      console.warn("Oblast data unavailable:", error);
+      setStatus("Country map loaded; oblast data unavailable.");
+    }
 
     improveLabels();
     moveLabelsToTop();
 
-    setStatus("Map loaded");
+    if (status.textContent !== "Country map loaded; oblast data unavailable.") {
+      setStatus("Map loaded");
+    }
 
   } catch (error) {
-    console.error("INITIALIZATION ERROR:", error);
+    console.error("MAP INITIALIZATION ERROR:", error);
     setStatus("ERROR: " + error.message);
   }
 });
