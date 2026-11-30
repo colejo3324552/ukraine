@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ukraine & Surrounding Region — Political, Frontline & Advances Map</title>
+  <title>Ukraine & Surrounding Region — Political, Frontline & 7-Day Advances Map</title>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <style>
     * {
@@ -56,47 +56,36 @@
     .controls-row {
       display: flex;
       align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
       padding-top: 8px;
       border-top: 1px solid rgba(17, 24, 39, 0.1);
       font-size: 11px;
       color: #374151;
     }
 
-    .controls-row label {
-      font-weight: 600;
-    }
-
-    .window-btn,
-    .sync-btn {
-      border: 1px solid rgba(17, 24, 39, 0.2);
-      background: #f9fafb;
-      color: #111827;
+    .fixed-window-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: #f3f4f6;
+      border: 1px solid rgba(17, 24, 39, 0.15);
       border-radius: 5px;
       padding: 3px 8px;
+      font-weight: 600;
+      color: #111827;
+    }
+
+    .sync-btn {
+      border: 1px solid #93c5fd;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border-radius: 5px;
+      padding: 3px 9px;
       font-size: 11px;
       font-weight: 600;
       cursor: pointer;
       transition: all 0.15s ease;
-    }
-
-    .window-btn:hover,
-    .sync-btn:hover {
-      background: #e5e7eb;
-    }
-
-    .window-btn.active {
-      background: #111827;
-      color: #ffffff;
-      border-color: #111827;
-    }
-
-    .sync-btn {
-      margin-left: auto;
-      background: #eff6ff;
-      color: #1d4ed8;
-      border-color: #93c5fd;
     }
 
     .sync-btn:hover {
@@ -207,16 +196,13 @@
   </style>
 </head>
 <body>
-  <div id="map" aria-label="Interactive political, road, frontline, and recent advances map of Ukraine"></div>
+  <div id="map" aria-label="Interactive political, road, frontline, and 7-day advances map of Ukraine"></div>
 
   <div id="title-box" class="hud-panel">
     <h1>Ukraine & Surrounding Region</h1>
-    <p>Live DeepStateMap frontline tracking with recent territorial advances and enhanced town roads/borders.</p>
+    <p>Live DeepStateMap frontline tracking with automatic 7-day territorial advances and enhanced town roads/borders.</p>
     <div class="controls-row">
-      <label>Advances window:</label>
-      <button type="button" class="window-btn" data-days="7">7d</button>
-      <button type="button" class="window-btn active" data-days="14">14d</button>
-      <button type="button" class="window-btn" data-days="30">30d</button>
+      <span class="fixed-window-badge">Window: Last 7 Days (Locked)</span>
       <button type="button" class="sync-btn" id="sync-now-btn" title="Fetch latest DeepStateMap data">Sync Now</button>
     </div>
   </div>
@@ -231,27 +217,27 @@
   <div id="legend-box" class="hud-panel">
     <h2>Map & Frontline Key</h2>
     <div class="legend-row">
-      <span class="swatch" style="background: rgba(52, 127, 193, 0.50);"></span>
+      <span class="swatch" style="background: rgba(52, 127, 193, 0.48);"></span>
       <span>Ukraine</span>
     </div>
     <div class="legend-row">
-      <span class="swatch" style="background: rgba(201, 74, 69, 0.50);"></span>
+      <span class="swatch" style="background: rgba(201, 74, 69, 0.48);"></span>
       <span>Russia, Crimea & Russian-occupied</span>
     </div>
     <div class="legend-row">
       <span class="arrow-badge" style="background: #7f1d1d;">➔</span>
-      <span><strong>Recent Russian advance</strong> (deeper red + arrow)</span>
+      <span><strong>7-day Russian advance</strong> (deeper red + arrow)</span>
     </div>
     <div class="legend-row">
       <span class="arrow-badge" style="background: #1e3a8a;">➔</span>
-      <span><strong>Recent Ukrainian advance</strong> (deeper blue + arrow)</span>
+      <span><strong>7-day Ukrainian advance</strong> (deeper blue + arrow)</span>
     </div>
     <div class="legend-row">
-      <span class="swatch" style="background: rgba(107, 114, 128, 0.42);"></span>
+      <span class="swatch" style="background: rgba(107, 114, 128, 0.40);"></span>
       <span>Contested / Gray zone (Unknown status)</span>
     </div>
     <div class="legend-row">
-      <span class="swatch" style="background: rgba(189, 189, 189, 0.50);"></span>
+      <span class="swatch" style="background: rgba(189, 189, 189, 0.48);"></span>
       <span>Other countries</span>
     </div>
     <div class="legend-row">
@@ -274,11 +260,15 @@
     const COUNTRIES_GEOJSON_URL = "https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson";
     const OBLASTS_GEOJSON_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson";
 
-    // Primary DeepStateMap latest snapshot endpoint + GitHub daily mirror
-    const DEEPSTATE_DIRECT_URL = "https://deepstatemap.live/api/history/last";
+    // Primary DeepStateMap endpoints + GitHub daily mirror
+    const DEEPSTATE_DIRECT_LAST_URL = "https://deepstatemap.live/api/history/last";
+    const DEEPSTATE_DIRECT_LIST_URL = "https://deepstatemap.live/api/history";
     const DEEPSTATE_GITHUB_TREE_URL = "https://api.github.com/repos/cyterat/deepstate-map-data/git/trees/main?recursive=1";
     const DEEPSTATE_GITHUB_RAW_BASE = "https://raw.githubusercontent.com/cyterat/deepstate-map-data/main/";
-    const AUTO_REFRESH_MS = 15 * 60 * 1000; // Auto-refresh DeepState data every 15 minutes
+
+    const LOOKBACK_DAYS = 7; // Strictly locked to 7-day advances
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const AUTO_REFRESH_MS = 15 * 60 * 1000;
 
     const COLORS = {
       ukraine: "#347fc1",
@@ -291,18 +281,17 @@
       occupiedLine: "#b91c1c",
       contested: "#6b7280",
       contestedLine: "#4b5563",
-      ruAdvanceFill: "#7f1d1d",     // Deeper crimson for recent Russian gains
+      ruAdvanceFill: "#7f1d1d",
       ruAdvanceLine: "#450a0a",
-      uaAdvanceFill: "#1e3a8a",     // Deeper royal/navy blue for recent Ukrainian gains
+      uaAdvanceFill: "#1e3a8a",
       uaAdvanceLine: "#172554",
       countryOpacity: 0.48,
       crimeaOpacity: 0.48,
       occupiedOpacity: 0.48,
       contestedOpacity: 0.40,
-      advanceOpacity: 0.80
+      advanceOpacity: 0.82
     };
 
-    let selectedLookbackDays = 14;
     let cachedGithubTreeFiles = null;
 
     const statusMessageEl = document.getElementById("status-message");
@@ -359,7 +348,8 @@
     }
 
     /**
-     * Generates a crisp directional arrow icon on an HTML5 canvas for MapLibre symbol layers.
+     * Generates a directional arrow icon pointing straight UP (0 deg = North)
+     * so MapLibre's clockwise `icon-rotate` aligns directly with `turf.bearing`.
      */
     function createArrowIconImageData(fillColor, strokeColor) {
       const size = 64;
@@ -372,9 +362,8 @@
       ctx.save();
       ctx.translate(size / 2, size / 2);
 
-      // Arrow pointing straight UP (0 degrees bearing = North)
       ctx.beginPath();
-      ctx.moveTo(0, -24);      // Tip
+      ctx.moveTo(0, -24);      // Tip (North / 0 deg)
       ctx.lineTo(18, -2);      // Right wing
       ctx.lineTo(7, -2);       // Right shaft neck
       ctx.lineTo(7, 22);       // Bottom right
@@ -1013,12 +1002,18 @@
       return cachedGithubTreeFiles;
     }
 
-    async function loadLatestAndBaselineDeepStateData(lookbackDays = 14, forceRefresh = false) {
+    /**
+     * Loads the latest DeepStateMap snapshot and the exact 7-day-prior baseline snapshot.
+     * Attempts DeepStateMap's direct API first so both latest and 7d baseline share identical
+     * schema/precision, then falls back cleanly to the daily GitHub archive.
+     */
+    async function loadLatestAnd7DayBaseline(forceRefresh = false) {
       let latestResult = null;
+      let baselineResult = null;
 
-      // 1. Try live DeepStateMap API first for real-time updates
+      // 1. Try direct DeepStateMap live API
       try {
-        const directPayload = await fetchJSON(DEEPSTATE_DIRECT_URL, "DeepStateMap direct API", forceRefresh);
+        const directPayload = await fetchJSON(DEEPSTATE_DIRECT_LAST_URL, "DeepStateMap direct API", forceRefresh);
         const { fc, updatedAt } = extractDeepStateFeatureCollection(directPayload);
         latestResult = {
           fc,
@@ -1026,52 +1021,95 @@
           sourceHint: "direct",
           updatedAt
         };
+
+        // Try fetching the exact 7-days-ago snapshot directly from DeepStateMap's history list
+        try {
+          const historyList = await fetchJSON(DEEPSTATE_DIRECT_LIST_URL, "DeepStateMap history index", forceRefresh);
+          if (Array.isArray(historyList) && historyList.length > 0) {
+            const refTime = updatedAt && !Number.isNaN(Date.parse(updatedAt))
+              ? Date.parse(updatedAt)
+              : Date.now();
+            const targetTime = refTime - LOOKBACK_DAYS * DAY_MS;
+
+            let bestEntry = null;
+            let minDiff = Infinity;
+            for (const entry of historyList) {
+              const entryRawTime = entry.datetime || entry.createdAt || entry.updatedAt || entry.date;
+              const entryTs = typeof entryRawTime === "number" ? entryRawTime : Date.parse(entryRawTime);
+              if (Number.isNaN(entryTs) || entryTs >= refTime - 12 * 3600 * 1000) continue;
+              const diff = Math.abs(entryTs - targetTime);
+              if (diff < minDiff) {
+                minDiff = diff;
+                bestEntry = { id: entry.id, ts: entryTs, raw: entryRawTime };
+              }
+            }
+
+            if (bestEntry && bestEntry.id != null) {
+              const histPayload = await fetchJSON(
+                `${DEEPSTATE_DIRECT_LIST_URL}/${bestEntry.id}/geojson`,
+                "DeepStateMap 7d historical snapshot",
+                false
+              );
+              const { fc: histFc } = extractDeepStateFeatureCollection(histPayload);
+              baselineResult = {
+                fc: histFc,
+                dateLabel: new Date(bestEntry.ts).toISOString().slice(0, 10),
+                sourceHint: "direct"
+              };
+            }
+          }
+        } catch (_histErr) {
+          // Will fall back to GitHub daily archive for the 7d baseline below
+        }
       } catch (directErr) {
-        console.warn("Direct DeepStateMap API unavailable (likely CORS), falling back to daily mirror:", directErr);
+        console.warn("Direct DeepStateMap API unavailable (likely CORS), using GitHub daily archive:", directErr);
       }
 
-      // 2. Load daily archive index for baseline comparison (and fallback if direct API was blocked)
-      let baselineResult = null;
-      try {
+      // 2. Load GitHub daily archive if either latest or 7d baseline still needs data
+      if (!latestResult || !baselineResult) {
         const files = await getGithubArchiveFiles(forceRefresh);
-        if (files.length > 0) {
-          const newestEntry = files[files.length - 1];
+        if (files.length === 0) {
+          throw new Error("No DeepState GeoJSON snapshots found in GitHub archive");
+        }
 
-          if (!latestResult) {
-            const mirrorFC = await loadGeoJSON(
-              DEEPSTATE_GITHUB_RAW_BASE + newestEntry.path,
-              "DeepState latest snapshot",
-              forceRefresh
-            );
-            latestResult = {
-              fc: mirrorFC,
-              sourceLabel: `cyterat/deepstate-map-data (${newestEntry.isoDate})`,
-              sourceHint: "github-occupied-mirror",
-              updatedAt: newestEntry.isoDate
-            };
-          }
+        const newestEntry = files[files.length - 1];
 
-          // Find snapshot closest to lookbackDays prior
-          const referenceTime = latestResult.updatedAt && !Number.isNaN(Date.parse(latestResult.updatedAt))
-            ? Date.parse(latestResult.updatedAt)
-            : newestEntry.timestamp;
-          const targetTime = referenceTime - lookbackDays * 24 * 60 * 60 * 1000;
+        if (!latestResult) {
+          const mirrorFC = await loadGeoJSON(
+            DEEPSTATE_GITHUB_RAW_BASE + newestEntry.path,
+            "DeepState latest snapshot",
+            forceRefresh
+          );
+          latestResult = {
+            fc: mirrorFC,
+            sourceLabel: `cyterat/deepstate-map-data (${newestEntry.isoDate})`,
+            sourceHint: "github-occupied-mirror",
+            updatedAt: newestEntry.isoDate
+          };
+        }
 
-          let bestBaseline = files[0];
-          let minDiff = Math.abs(files[0].timestamp - targetTime);
+        if (!baselineResult) {
+          const refDateStr = latestResult.updatedAt
+            ? new Date(latestResult.updatedAt).toISOString().slice(0, 10)
+            : newestEntry.isoDate;
+          const refMidnightTs = Date.parse(`${refDateStr}T00:00:00Z`);
+          const targetMidnightTs = refMidnightTs - LOOKBACK_DAYS * DAY_MS;
+
+          let bestBaseline = null;
+          let minDiff = Infinity;
           for (const f of files) {
-            if (f.timestamp >= referenceTime) continue;
-            const diff = Math.abs(f.timestamp - targetTime);
+            if (f.timestamp >= refMidnightTs) continue;
+            const diff = Math.abs(f.timestamp - targetMidnightTs);
             if (diff < minDiff) {
               minDiff = diff;
               bestBaseline = f;
             }
           }
 
-          if (bestBaseline && bestBaseline.timestamp < referenceTime) {
+          if (bestBaseline) {
             const baselineFC = await loadGeoJSON(
               DEEPSTATE_GITHUB_RAW_BASE + bestBaseline.path,
-              `DeepState baseline (${bestBaseline.isoDate})`,
+              `DeepState 7d baseline (${bestBaseline.isoDate})`,
               false
             );
             baselineResult = {
@@ -1081,22 +1119,16 @@
             };
           }
         }
-      } catch (archiveErr) {
-        console.warn("Historical baseline fetch failed:", archiveErr);
-      }
-
-      if (!latestResult) {
-        throw new Error("Unable to load DeepStateMap data from live API or GitHub mirror.");
       }
 
       return { latest: latestResult, baseline: baselineResult };
     }
 
     /**
-     * Extracts valid Polygon/MultiPolygon features for a target category and filters
-     * out static Crimea/Russia polygons so Turf diff focuses strictly on active frontline sectors.
+     * Extracts and cleans occupied polygons (including southern Kherson / Crimea),
+     * repairing self-intersections so boolean union/difference is exact.
      */
-    function extractOccupiedPolygons(fc, sourceHint) {
+    function extractCleanOccupiedPolygons(fc, sourceHint) {
       const polygons = [];
       for (const feat of fc.features) {
         if (!feat || !feat.geometry) continue;
@@ -1106,22 +1138,29 @@
         const cat = classifyDeepStateFeature(feat.properties || {}, sourceHint);
         if (cat !== "occupied") continue;
 
-        const flat = turf.flatten(feat);
-        for (const poly of flat.features) {
-          if (!poly.geometry || poly.geometry.coordinates.length === 0) continue;
-          // Exclude static Crimea peninsula polygon (lat < 46.2 and lon < 36.7) to speed up diff
-          const bbox = turf.bbox(poly);
-          const isCrimeaOnly = bbox[3] < 46.25 && bbox[2] < 36.7 && bbox[0] > 32.0;
-          if (isCrimeaOnly) continue;
-          polygons.push(poly);
-        }
+        try {
+          const cleaned = turf.cleanCoords(turf.truncate(feat, { precision: 5, coordinates: 2 }));
+          const flat = turf.flatten(cleaned);
+          for (const poly of flat.features) {
+            if (!poly.geometry || poly.geometry.coordinates.length === 0) continue;
+            try {
+              const unkinked = turf.unkinkPolygon(poly);
+              for (const simplePoly of unkinked.features) {
+                if (turf.area(simplePoly) > 1000) {
+                  polygons.push(simplePoly);
+                }
+              }
+            } catch (_unkinkErr) {
+              if (turf.area(poly) > 1000) {
+                polygons.push(poly);
+              }
+            }
+          }
+        } catch (_e) {}
       }
       return polygons;
     }
 
-    /**
-     * Safely dissolves an array of Polygon features into a single Polygon/MultiPolygon using Turf v7.
-     */
     function safeUnionPolygons(polys) {
       if (!polys || polys.length === 0) return null;
       let acc = polys[0];
@@ -1130,26 +1169,92 @@
           const merged = turf.union(turf.featureCollection([acc, polys[i]]));
           if (merged) acc = merged;
         } catch (_e) {
-          // Skip malformed ring if encountered
+          // Retry after tiny 1-meter buffer to heal topology pinch points
+          try {
+            const healed = turf.buffer(polys[i], 0.001, { units: "kilometers" });
+            const merged = turf.union(turf.featureCollection([acc, healed]));
+            if (merged) acc = merged;
+          } catch (_e2) {}
         }
       }
       return acc;
     }
 
+    function distanceToLinesKm(lineFC, targetPt) {
+      if (!lineFC || !Array.isArray(lineFC.features)) return { dist: Infinity, snapped: null };
+      let bestNearest = null;
+      let bestDist = Infinity;
+
+      for (const lineFeat of lineFC.features) {
+        if (!lineFeat.geometry || lineFeat.geometry.type !== "LineString") continue;
+        const snapped = turf.nearestPointOnLine(lineFeat, targetPt, { units: "kilometers" });
+        const d = snapped?.properties?.dist ?? Infinity;
+        if (d < bestDist) {
+          bestDist = d;
+          bestNearest = snapped;
+        }
+      }
+
+      return { dist: bestDist, snapped: bestNearest };
+    }
+
     /**
-     * Computes territorial advance polygons (A minus B) and generates directional arrow points
-     * pointing from the previous frontline edge toward the center of each advance pocket.
+     * Finds the deepest penetration point ("spearhead") inside an advance polygon—
+     * i.e. the interior point with the maximum distance from the 7-day-old frontline.
      */
-    function computeAdvanceSector(newUnion, oldUnion, side) {
+    function findAdvanceSpearhead(piece, baselineBoundaryLines) {
+      const candidates = [];
+
+      try {
+        candidates.push(turf.pointOnFeature(piece));
+      } catch (_e) {}
+
+      try {
+        const cent = turf.centroid(piece);
+        if (turf.booleanPointInPolygon(cent, piece)) {
+          candidates.push(cent);
+        }
+      } catch (_e) {}
+
+      try {
+        const bbox = turf.bbox(piece);
+        const widthKm = turf.distance([bbox[0], bbox[1]], [bbox[2], bbox[1]], { units: "kilometers" });
+        const cellSideKm = Math.max(0.15, Math.min(1.5, widthKm / 10));
+        const grid = turf.pointGrid(bbox, cellSideKm, { units: "kilometers", mask: piece });
+        for (const pt of grid.features) {
+          candidates.push(pt);
+        }
+      } catch (_e) {}
+
+      let bestPoint = candidates[0] || null;
+      let bestOrigin = null;
+      let maxPenetrationDist = -1;
+
+      for (const pt of candidates) {
+        const { dist, snapped } = distanceToLinesKm(baselineBoundaryLines, pt);
+        if (snapped && dist < 80 && dist > maxPenetrationDist) {
+          maxPenetrationDist = dist;
+          bestPoint = pt;
+          bestOrigin = snapped;
+        }
+      }
+
+      return { spearheadPt: bestPoint, originPt: bestOrigin };
+    }
+
+    /**
+     * Computes exact 7-day territorial advance polygons and directional spearhead arrows.
+     */
+    function computeAdvanceSector(minuendUnion, subtrahendUnion, baselineBoundaryLines, side) {
       const advancePolys = [];
       const arrowPoints = [];
-      if (!newUnion || !oldUnion || typeof turf === "undefined") {
+      if (!minuendUnion || !subtrahendUnion || typeof turf === "undefined") {
         return { advancePolys, arrowPoints };
       }
 
       let diffResult = null;
       try {
-        diffResult = turf.difference(turf.featureCollection([newUnion, oldUnion]));
+        diffResult = turf.difference(turf.featureCollection([minuendUnion, subtrahendUnion]));
       } catch (err) {
         console.warn(`Turf difference error for ${side}:`, err);
         return { advancePolys, arrowPoints };
@@ -1157,17 +1262,19 @@
 
       if (!diffResult) return { advancePolys, arrowPoints };
 
-      let oldBoundaryLines = null;
-      try {
-        oldBoundaryLines = turf.flatten(turf.polygonToLine(oldUnion));
-      } catch (_e) {}
-
       const pieces = turf.flatten(diffResult).features;
       for (const piece of pieces) {
         if (!piece || !piece.geometry) continue;
         const areaSqKm = turf.area(piece) / 1_000_000;
-        // Filter out sub-0.15 km² coordinate jitter/slivers
-        if (areaSqKm < 0.15) continue;
+
+        // 1. Discard tiny noise (< 0.08 km²)
+        if (areaSqKm < 0.08) continue;
+
+        // 2. Discard thin digitizing jitter ribbons (< 90m across) that survive along static lines
+        try {
+          const eroded = turf.buffer(piece, -0.045, { units: "kilometers" });
+          if (!eroded || turf.area(eroded) <= 0) continue;
+        } catch (_e) {}
 
         piece.properties = {
           side,
@@ -1175,33 +1282,26 @@
         };
         advancePolys.push(piece);
 
-        // Compute directional arrow from closest point on old frontline to interior of advance pocket
+        // Compute true spearhead direction: from closest point on the 7d-old frontline
+        // straight to the deepest point of penetration inside this advance polygon.
         try {
-          const interiorPt = turf.pointOnFeature(piece);
+          const { spearheadPt, originPt } = findAdvanceSpearhead(piece, baselineBoundaryLines);
+          if (!spearheadPt) continue;
+
           let bearing = side === "ru" ? 270 : 90;
+          let anchorPt = spearheadPt;
 
-          if (oldBoundaryLines && oldBoundaryLines.features.length > 0) {
-            let bestNearest = null;
-            let bestDist = Infinity;
-
-            for (const lineFeat of oldBoundaryLines.features) {
-              if (!lineFeat.geometry || lineFeat.geometry.type !== "LineString") continue;
-              const snapped = turf.nearestPointOnLine(lineFeat, interiorPt, { units: "kilometers" });
-              const d = snapped?.properties?.dist ?? Infinity;
-              if (d < bestDist) {
-                bestDist = d;
-                bestNearest = snapped;
-              }
-            }
-
-            if (bestNearest && bestDist < 80) {
-              bearing = turf.bearing(bestNearest, interiorPt);
+          if (originPt && turf.distance(originPt, spearheadPt, { units: "kilometers" }) > 0.03) {
+            bearing = turf.bearing(originPt, spearheadPt);
+            const mid = turf.midpoint(originPt, spearheadPt);
+            if (turf.booleanPointInPolygon(mid, piece)) {
+              anchorPt = mid;
             }
           }
 
           arrowPoints.push({
             type: "Feature",
-            geometry: interiorPt.geometry,
+            geometry: anchorPt.geometry,
             properties: {
               side,
               bearing,
@@ -1221,18 +1321,35 @@
       let allArrows = [];
 
       if (baselineObj && baselineObj.fc && typeof turf !== "undefined") {
-        const latestOccupiedPolys = extractOccupiedPolygons(latestFc, latestHint);
-        const baselineOccupiedPolys = extractOccupiedPolygons(baselineObj.fc, baselineObj.sourceHint);
+        const latestOccupiedPolys = extractCleanOccupiedPolygons(latestFc, latestHint);
+        const baselineOccupiedPolys = extractCleanOccupiedPolygons(baselineObj.fc, baselineObj.sourceHint);
 
         const latestUnion = safeUnionPolygons(latestOccupiedPolys);
         const baselineUnion = safeUnionPolygons(baselineOccupiedPolys);
 
-        // Russian advances = newly occupied areas not occupied in baseline
-        const ruResult = computeAdvanceSector(latestUnion, baselineUnion, "ru");
+        let baselineBoundaryLines = null;
+        try {
+          if (baselineUnion) {
+            baselineBoundaryLines = turf.flatten(turf.polygonToLine(baselineUnion));
+          }
+        } catch (_e) {}
+
+        // 7-day Russian advances = newly occupied areas (latest minus 7d baseline)
+        const ruResult = computeAdvanceSector(
+          latestUnion,
+          baselineUnion,
+          baselineBoundaryLines,
+          "ru"
+        );
         ruPolys = ruResult.advancePolys;
 
-        // Ukrainian advances = previously occupied areas no longer occupied in latest
-        const uaResult = computeAdvanceSector(baselineUnion, latestUnion, "ua");
+        // 7-day Ukrainian advances = liberated/recaptured areas (7d baseline minus latest)
+        const uaResult = computeAdvanceSector(
+          baselineUnion,
+          latestUnion,
+          baselineBoundaryLines,
+          "ua"
+        );
         uaPolys = uaResult.advancePolys;
 
         allArrows = [...ruResult.arrowPoints, ...uaResult.arrowPoints];
@@ -1456,14 +1573,13 @@
 
     async function refreshDeepStateLayers(forceRefresh = false) {
       syncNowBtn.disabled = true;
-      setStatus(`Syncing DeepStateMap & computing ${selectedLookbackDays}d advances...`, "#2563eb");
+      setStatus("Syncing DeepStateMap & computing 7-day advances...", "#2563eb");
 
       try {
-        const { latest, baseline } = await loadLatestAndBaselineDeepStateData(selectedLookbackDays, forceRefresh);
-        const counts = addDeepStateFrontlines(latest.fc, latest.sourceHint);
+        const { latest, baseline } = await loadLatestAnd7DayBaseline(forceRefresh);
+        addDeepStateFrontlines(latest.fc, latest.sourceHint);
         const advStats = renderAdvances(latest.fc, latest.sourceHint, baseline);
 
-        // Keep town roads & borders sharp on top of political and advance fills
         enhanceTownRoadsAndBorders();
         moveLabelsAndArrowsToTop();
 
@@ -1473,9 +1589,9 @@
 
         frontlineSourceNoteEl.innerHTML =
           `<strong>Source:</strong> ${latest.sourceLabel} (${latestDateStr}${baselineDateStr})<br/>` +
-          `<strong>${selectedLookbackDays}d Advances:</strong> RU +${advStats.ruTotalKm2} km² (${advStats.ruPockets} sectors) · UA +${advStats.uaTotalKm2} km² (${advStats.uaPockets} sectors)`;
+          `<strong>7-Day Advances:</strong> RU +${advStats.ruTotalKm2} km² (${advStats.ruPockets} sectors) · UA +${advStats.uaTotalKm2} km² (${advStats.uaPockets} sectors)`;
 
-        setStatus(`DeepState synced at ${syncTimeStr} (${selectedLookbackDays}d advances active).`, "#16a34a");
+        setStatus(`DeepState synced at ${syncTimeStr} (7-day advances active).`, "#16a34a");
       } catch (err) {
         console.warn("DeepStateMap sync error:", err);
         frontlineSourceNoteEl.textContent = `DeepStateMap sync error: ${err.message}`;
@@ -1484,18 +1600,6 @@
         syncNowBtn.disabled = false;
       }
     }
-
-    // Wire up lookback window buttons (7d, 14d, 30d) and Sync Now button
-    document.querySelectorAll(".window-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const days = Number(btn.getAttribute("data-days"));
-        if (!days || days === selectedLookbackDays) return;
-        selectedLookbackDays = days;
-        document.querySelectorAll(".window-btn").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        refreshDeepStateLayers(false);
-      });
-    });
 
     syncNowBtn.addEventListener("click", () => {
       refreshDeepStateLayers(true);
@@ -1530,7 +1634,6 @@
 
         await refreshDeepStateLayers(true);
 
-        // Keep map automatically updated with DeepState's latest data
         setInterval(() => {
           refreshDeepStateLayers(true);
         }, AUTO_REFRESH_MS);
