@@ -1,646 +1,1544 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Demon Difficulty List (DDL)</title>
-    <style>
-        :root {
-            --bg-color: #121214;
-            --surface-color: #1a1a1e;
-            --text-color: #e2e8f0;
-            --accent-color: #3b82f6;
-            --active-color: #3b82f6;
-            --border-color: #2d2d34;
-            --header-bg: #1e1e24;
-            --rank-badge-text: #f8fafc;
-        }
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ukraine & Surrounding Region — Political, Frontline & Advances Map</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
 
-        [data-theme="light"] {
-            --bg-color: #f8fafc;
-            --surface-color: #ffffff;
-            --text-color: #0f172a;
-            --accent-color: #2563eb;
-            --active-color: #2563eb;
-            --border-color: #e2e8f0;
-            --header-bg: #f1f5f9;
-            --rank-badge-text: #0f172a;
-        }
+    html,
+    body,
+    #map {
+      width: 100%;
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: #e9ecef;
+      color: #111827;
+    }
 
-        body {
-            margin: 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background-color: var(--bg-color);
-            color: var(--text-color);
-            transition: background-color 0.3s, color 0.3s;
-        }
+    .hud-panel {
+      position: fixed;
+      z-index: 10;
+      background: rgba(255, 255, 255, 0.95);
+      border: 1px solid rgba(17, 24, 39, 0.16);
+      border-radius: 8px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+      backdrop-filter: blur(6px);
+    }
 
-        header {
-            background-color: var(--header-bg);
-            padding: 1rem 2rem;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            border-bottom: 1px solid var(--border-color);
-        }
+    #title-box {
+      top: 14px;
+      left: 14px;
+      padding: 12px 14px;
+      max-width: 360px;
+    }
 
-        .controls {
-            display: flex;
-            gap: 10px;
-        }
+    #title-box h1 {
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1.3;
+      margin-bottom: 4px;
+    }
 
-        input, select, button {
-            padding: 8px 12px;
-            border-radius: 6px;
-            border: 1px solid var(--border-color);
-            background-color: var(--surface-color);
-            color: var(--text-color);
-            font-size: 14px;
-            cursor: pointer;
-        }
+    #title-box p {
+      font-size: 12px;
+      line-height: 1.4;
+      color: #374151;
+      margin-bottom: 10px;
+    }
 
-        input[type="text"] {
-            cursor: text;
-            width: 200px;
-        }
+    .controls-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding-top: 8px;
+      border-top: 1px solid rgba(17, 24, 39, 0.1);
+      font-size: 11px;
+      color: #374151;
+    }
 
-        .main-container {
-            display: grid;
-            grid-template-columns: 1fr 400px;
-            height: calc(100vh - 70px);
-        }
+    .controls-row label {
+      font-weight: 600;
+    }
 
-        .list-section {
-            overflow-y: auto;
-            padding: 20px;
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-        }
+    .window-btn,
+    .sync-btn {
+      border: 1px solid rgba(17, 24, 39, 0.2);
+      background: #f9fafb;
+      color: #111827;
+      border-radius: 5px;
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
 
-        .card {
-            background-color: var(--surface-color);
-            border: 1px solid var(--border-color);
-            border-radius: 8px;
-            padding: 12px;
-            display: flex;
-            gap: 15px;
-            align-items: center;
-            cursor: pointer;
-            transition: transform 0.2s, border-color 0.2s;
-        }
+    .window-btn:hover,
+    .sync-btn:hover {
+      background: #e5e7eb;
+    }
 
-        .card:hover {
-            transform: translateY(-2px);
-        }
+    .window-btn.active {
+      background: #111827;
+      color: #ffffff;
+      border-color: #111827;
+    }
 
-        .card.active {
-            border-color: var(--active-color, var(--accent-color));
-            box-shadow: 0 0 10px rgba(59, 130, 246, 0.2);
-        }
+    .sync-btn {
+      margin-left: auto;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border-color: #93c5fd;
+    }
 
-        .rank-badge {
-            color: var(--rank-badge-text);
-            font-weight: 700;
-            font-size: 16px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0 5px;
-            min-width: 30px;
-        }
+    .sync-btn:hover {
+      background: #dbeafe;
+    }
 
-        .thumb {
-            width: 120px;
-            height: 68px;
-            object-fit: cover;
-            border-radius: 4px;
-            background-color: #000;
-        }
+    .sync-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
 
-        .info {
-            flex-grow: 1;
-        }
+    #legend-box {
+      bottom: 28px;
+      left: 14px;
+      padding: 12px 14px;
+      min-width: 275px;
+      max-width: 345px;
+      font-size: 12px;
+      line-height: 1.35;
+    }
 
-        .name {
-            font-size: 18px;
-            font-weight: bold;
-            margin-bottom: 4px;
-        }
+    #legend-box h2 {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 8px;
+      color: #1f2937;
+    }
 
-        .meta {
-            font-size: 13px;
-            opacity: 0.7;
-        }
+    .legend-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
 
-        .panel-section {
-            border-left: 1px solid var(--border-color);
-            background-color: var(--surface-color);
-            padding: 24px;
-            overflow-y: auto;
-            display: flex;
-            flex-direction: column;
-            gap: 15px;
-        }
+    .legend-row:last-of-type {
+      margin-bottom: 0;
+    }
 
-        .panel-section img {
-            width: 100%;
-            border-radius: 8px;
-            aspect-ratio: 16/9;
-            object-fit: cover;
-        }
+    .swatch {
+      width: 16px;
+      height: 12px;
+      border-radius: 2px;
+      border: 1px solid #111827;
+      flex-shrink: 0;
+    }
 
-        .desc {
-            font-size: 15px;
-            line-height: 1.6;
-            opacity: 0.9;
-        }
+    .arrow-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 12px;
+      border-radius: 2px;
+      font-size: 10px;
+      font-weight: 800;
+      color: #ffffff;
+      flex-shrink: 0;
+      border: 1px solid #111827;
+    }
 
-        .panel-action-btn {
-            background-color: var(--accent-color);
-            color: white;
-            border: none;
-            padding: 12px;
-            font-weight: bold;
-            width: 100%;
-            margin-top: 10px;
-            text-align: center;
-            text-decoration: none;
-            display: block;
-            border-radius: 6px;
-            box-sizing: border-box;
-        }
-    </style>
+    .line-swatch {
+      width: 16px;
+      height: 0;
+      border-top: 2px solid #111111;
+      flex-shrink: 0;
+    }
+
+    .town-line-swatch {
+      width: 16px;
+      height: 0;
+      border-top: 1.5px dashed #1f2937;
+      flex-shrink: 0;
+    }
+
+    .legend-note {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(17, 24, 39, 0.12);
+      font-size: 11px;
+      color: #4b5563;
+      line-height: 1.4;
+    }
+
+    #status-box {
+      top: 14px;
+      right: 54px;
+      padding: 8px 12px;
+      font-size: 12px;
+      max-width: 400px;
+    }
+
+    #status-text {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #2563eb;
+      flex-shrink: 0;
+    }
+  </style>
 </head>
 <body>
+  <div id="map" aria-label="Interactive political, road, frontline, and recent advances map of Ukraine"></div>
 
-    <header>
-        <h1 style="font-size: 24px; margin: 0;">Demon Difficulty List (DDL)</h1>
-        <div class="controls">
-            <input type="text" id="search" placeholder="Search levels, creators..." oninput="render()">
-            <select id="sort" onchange="render()">
-                <option value="placement">Sort by Rank</option>
-                <option value="low-score">Sort by Score (Low to High)</option>
-                <option value="alphabetical">Alphabetical</option>
-            </select>
-            <button onclick="toggleTheme()">🌓 Theme</button>
-        </div>
-    </header>
-
-    <div class="main-container">
-        <div class="list-section" id="list"></div>
-        <div class="panel-section" id="panel">
-            <p style="text-align: center; opacity: 0.5; margin-top: 50px;">Select a demon to preview details</p>
-        </div>
+  <div id="title-box" class="hud-panel">
+    <h1>Ukraine & Surrounding Region</h1>
+    <p>Live DeepStateMap frontline tracking with recent territorial advances and enhanced town roads/borders.</p>
+    <div class="controls-row">
+      <label>Advances window:</label>
+      <button type="button" class="window-btn" data-days="7">7d</button>
+      <button type="button" class="window-btn active" data-days="14">14d</button>
+      <button type="button" class="window-btn" data-days="30">30d</button>
+      <button type="button" class="sync-btn" id="sync-now-btn" title="Fetch latest DeepStateMap data">Sync Now</button>
     </div>
+  </div>
 
-    <script>
-        const rawLevels = [
+  <div id="status-box" class="hud-panel">
+    <div id="status-text">
+      <span class="status-dot" id="status-dot"></span>
+      <span id="status-message">Initializing map style...</span>
+    </div>
+  </div>
+
+  <div id="legend-box" class="hud-panel">
+    <h2>Map & Frontline Key</h2>
+    <div class="legend-row">
+      <span class="swatch" style="background: rgba(52, 127, 193, 0.50);"></span>
+      <span>Ukraine</span>
+    </div>
+    <div class="legend-row">
+      <span class="swatch" style="background: rgba(201, 74, 69, 0.50);"></span>
+      <span>Russia, Crimea & Russian-occupied</span>
+    </div>
+    <div class="legend-row">
+      <span class="arrow-badge" style="background: #7f1d1d;">➔</span>
+      <span><strong>Recent Russian advance</strong> (deeper red + arrow)</span>
+    </div>
+    <div class="legend-row">
+      <span class="arrow-badge" style="background: #1e3a8a;">➔</span>
+      <span><strong>Recent Ukrainian advance</strong> (deeper blue + arrow)</span>
+    </div>
+    <div class="legend-row">
+      <span class="swatch" style="background: rgba(107, 114, 128, 0.42);"></span>
+      <span>Contested / Gray zone (Unknown status)</span>
+    </div>
+    <div class="legend-row">
+      <span class="swatch" style="background: rgba(189, 189, 189, 0.50);"></span>
+      <span>Other countries</span>
+    </div>
+    <div class="legend-row">
+      <span class="line-swatch"></span>
+      <span>Country & Ukrainian oblast borders</span>
+    </div>
+    <div class="legend-row">
+      <span class="town-line-swatch"></span>
+      <span>Town, municipal & district borders</span>
+    </div>
+    <div class="legend-note" id="frontline-source-note">
+      Frontline polygons: connecting to DeepStateMap.Live...
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
+  <script>
+    const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+    const COUNTRIES_GEOJSON_URL = "https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson";
+    const OBLASTS_GEOJSON_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson";
+
+    // Primary DeepStateMap latest snapshot endpoint + GitHub daily mirror
+    const DEEPSTATE_DIRECT_URL = "https://deepstatemap.live/api/history/last";
+    const DEEPSTATE_GITHUB_TREE_URL = "https://api.github.com/repos/cyterat/deepstate-map-data/git/trees/main?recursive=1";
+    const DEEPSTATE_GITHUB_RAW_BASE = "https://raw.githubusercontent.com/cyterat/deepstate-map-data/main/";
+    const AUTO_REFRESH_MS = 15 * 60 * 1000; // Auto-refresh DeepState data every 15 minutes
+
+    const COLORS = {
+      ukraine: "#347fc1",
+      russia: "#c94a45",
+      crimea: "#c94a45",
+      other: "#bdbdbd",
+      border: "#111111",
+      oblastBorder: "#111111",
+      occupied: "#c94a45",
+      occupiedLine: "#b91c1c",
+      contested: "#6b7280",
+      contestedLine: "#4b5563",
+      ruAdvanceFill: "#7f1d1d",     // Deeper crimson for recent Russian gains
+      ruAdvanceLine: "#450a0a",
+      uaAdvanceFill: "#1e3a8a",     // Deeper royal/navy blue for recent Ukrainian gains
+      uaAdvanceLine: "#172554",
+      countryOpacity: 0.48,
+      crimeaOpacity: 0.48,
+      occupiedOpacity: 0.48,
+      contestedOpacity: 0.40,
+      advanceOpacity: 0.80
+    };
+
+    let selectedLookbackDays = 14;
+    let cachedGithubTreeFiles = null;
+
+    const statusMessageEl = document.getElementById("status-message");
+    const statusDotEl = document.getElementById("status-dot");
+    const frontlineSourceNoteEl = document.getElementById("frontline-source-note");
+    const syncNowBtn = document.getElementById("sync-now-btn");
+
+    function setStatus(msg, color = "#2563eb") {
+      statusMessageEl.textContent = msg;
+      statusDotEl.style.background = color;
+    }
+
+    const map = new maplibregl.Map({
+      container: "map",
+      style: STYLE_URL,
+      center: [34.5, 48.3],
+      zoom: 6,
+      minZoom: 2,
+      maxZoom: 18,
+      maxTileCacheSize: 512,
+      maxTileCacheZoomLevels: 5
+    });
+
+    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
+
+    async function fetchJSON(url, label, bypassCache = false) {
+      const fetchUrl = bypassCache
+        ? `${url}${url.includes("?") ? "&" : "?"}_ts=${Date.now()}`
+        : url;
+
+      const response = await fetch(fetchUrl, bypassCache ? { cache: "no-store" } : undefined);
+      if (!response.ok) {
+        throw new Error(`${label} HTTP ${response.status}`);
+      }
+      const contentType = response.headers.get("content-type") || "";
+      const text = await response.text();
+      try {
+        return JSON.parse(text);
+      } catch (_err) {
+        throw new Error(`${label} returned invalid JSON (content-type: ${contentType || "unknown"})`);
+      }
+    }
+
+    async function loadGeoJSON(url, label, bypassCache = false) {
+      const data = await fetchJSON(url, label, bypassCache);
+      if (!data || data.type !== "FeatureCollection" || !Array.isArray(data.features)) {
+        throw new Error(`${label} is not a valid GeoJSON FeatureCollection`);
+      }
+      return data;
+    }
+
+    function normalizeStr(val) {
+      return typeof val === "string" ? val.trim().toLowerCase() : "";
+    }
+
+    /**
+     * Generates a crisp directional arrow icon on an HTML5 canvas for MapLibre symbol layers.
+     */
+    function createArrowIconImageData(fillColor, strokeColor) {
+      const size = 64;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+
+      ctx.clearRect(0, 0, size, size);
+      ctx.save();
+      ctx.translate(size / 2, size / 2);
+
+      // Arrow pointing straight UP (0 degrees bearing = North)
+      ctx.beginPath();
+      ctx.moveTo(0, -24);      // Tip
+      ctx.lineTo(18, -2);      // Right wing
+      ctx.lineTo(7, -2);       // Right shaft neck
+      ctx.lineTo(7, 22);       // Bottom right
+      ctx.lineTo(-7, 22);      // Bottom left
+      ctx.lineTo(-7, -2);      // Left shaft neck
+      ctx.lineTo(-18, -2);     // Left wing
+      ctx.closePath();
+
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = strokeColor;
+      ctx.lineJoin = "round";
+      ctx.stroke();
+
+      ctx.fillStyle = fillColor;
+      ctx.fill();
+      ctx.restore();
+
+      return ctx.getImageData(0, 0, size, size);
+    }
+
+    function registerAdvanceArrowIcons() {
+      if (!map.hasImage("ru-advance-arrow")) {
+        map.addImage("ru-advance-arrow", createArrowIconImageData("#991b1b", "#ffffff"));
+      }
+      if (!map.hasImage("ua-advance-arrow")) {
+        map.addImage("ua-advance-arrow", createArrowIconImageData("#1d4ed8", "#ffffff"));
+      }
+    }
+
+    function getCountryColor(props = {}) {
+      const isoCandidates = [
+        props["ISO3166-1-Alpha-3"],
+        props.ISO_A3,
+        props.ADM0_A3,
+        props.iso_a3,
+        props.adm0_a3
+      ].map((v) => (typeof v === "string" ? v.trim().toUpperCase() : ""));
+
+      const nameCandidates = [
+        props.name,
+        props.ADMIN,
+        props.NAME,
+        props.NAME_EN,
+        props.admin
+      ].map(normalizeStr);
+
+      if (isoCandidates.includes("UKR") || nameCandidates.includes("ukraine")) {
+        return COLORS.ukraine;
+      }
+
+      if (
+        isoCandidates.includes("RUS") ||
+        nameCandidates.includes("russia") ||
+        nameCandidates.includes("russian federation")
+      ) {
+        return COLORS.russia;
+      }
+
+      return COLORS.other;
+    }
+
+    function removeMaritimeBoundaries() {
+      const style = map.getStyle();
+      if (!style || !Array.isArray(style.layers)) return;
+
+      const maritimePatterns = [
+        /maritime/i,
+        /marine[-_]?boundary/i,
+        /\beez\b/i,
+        /territorial[-_]?water/i,
+        /naval/i
+      ];
+
+      const layersToRemove = style.layers.filter((layer) => {
+        const id = layer.id || "";
+        const sourceLayer = layer["source-layer"] || "";
+        const isBoundaryLike = /boundary|border|line|marine|water/i.test(id + " " + sourceLayer);
+        if (!isBoundaryLike) return false;
+        return maritimePatterns.some((rx) => rx.test(id) || rx.test(sourceLayer));
+      });
+
+      for (const layer of layersToRemove) {
+        if (map.getLayer(layer.id)) {
+          map.removeLayer(layer.id);
+        }
+      }
+    }
+
+    function improveLabels() {
+      const style = map.getStyle();
+      if (!style || !Array.isArray(style.layers)) return;
+
+      const englishFieldExpr = [
+        "coalesce",
+        ["get", "name:en"],
+        ["get", "name_en"],
+        ["get", "name"]
+      ];
+
+      for (const layer of style.layers) {
+        if (layer.type !== "symbol") continue;
+        if (layer.id === "recent-advances-arrows") continue;
+
+        try {
+          map.setLayoutProperty(layer.id, "text-field", englishFieldExpr);
+        } catch (_e) {}
+
+        try {
+          map.setPaintProperty(layer.id, "text-opacity", 1);
+          map.setPaintProperty(layer.id, "text-halo-color", "#ffffff");
+          map.setPaintProperty(layer.id, "text-halo-width", 1.5);
+        } catch (_e) {}
+      }
+    }
+
+    function findFirstSymbolLayerId() {
+      const style = map.getStyle();
+      if (!style || !Array.isArray(style.layers)) return undefined;
+      const symbolLayer = style.layers.find((l) => l.type === "symbol");
+      return symbolLayer ? symbolLayer.id : undefined;
+    }
+
+    /**
+     * Keeps urban footprints, municipal/town borders, and town road networks
+     * crisp and visible above all political and territorial advance fills.
+     */
+    function enhanceTownRoadsAndBorders() {
+      const style = map.getStyle();
+      if (!style || !Array.isArray(style.layers)) return;
+
+      const firstSymbolId = findFirstSymbolLayerId();
+
+      const urbanAreaLayers = [];
+      const buildingLayers = [];
+      const townBoundaryLayers = [];
+      const roadCasingLayers = [];
+      const roadFillLayers = [];
+      const railwayLayers = [];
+
+      let vectorSourceName = null;
+
+      for (const layer of style.layers) {
+        const id = (layer.id || "").toLowerCase();
+        const sourceLayer = (layer["source-layer"] || "").toLowerCase();
+
+        if (!vectorSourceName && layer.source && sourceLayer === "boundary") {
+          vectorSourceName = layer.source;
+        }
+
+        if (
+          id.startsWith("custom-") ||
+          id.startsWith("ukraine-") ||
+          id.startsWith("crimea-") ||
+          id.startsWith("deepstate-") ||
+          id.startsWith("recent-advances-")
+        ) {
+          continue;
+        }
+
+        if (
+          layer.type === "fill" &&
+          (sourceLayer === "landuse" || sourceLayer === "landcover") &&
+          /residential|urban|industrial|commercial|suburb|built/i.test(id)
+        ) {
+          urbanAreaLayers.push(layer);
+        }
+
+        if (layer.type === "fill" && (sourceLayer === "building" || /building/i.test(id))) {
+          buildingLayers.push(layer);
+        }
+
+        if (layer.type === "line" && (sourceLayer === "boundary" || /boundary|admin/i.test(id))) {
+          townBoundaryLayers.push(layer);
+        }
+
+        if (
+          layer.type === "line" &&
+          (sourceLayer === "transportation" ||
+            /road|highway|street|motorway|trunk|primary|secondary|tertiary|minor|residential|service|link|bridge|tunnel/i.test(id)) &&
+          !/rail|ferry|aerialway|path|track|footway|cycleway/i.test(id)
+        ) {
+          if (/casing|outline|border/i.test(id)) {
+            roadCasingLayers.push(layer);
+          } else {
+            roadFillLayers.push(layer);
+          }
+        }
+
+        if (layer.type === "line" && /rail/i.test(id)) {
+          railwayLayers.push(layer);
+        }
+      }
+
+      for (const layer of urbanAreaLayers) {
+        if (!map.getLayer(layer.id)) continue;
+        map.moveLayer(layer.id, firstSymbolId);
+        try {
+          map.setPaintProperty(layer.id, "fill-color", "#e2e8f0");
+          map.setPaintProperty(layer.id, "fill-opacity", [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            7, 0.25,
+            10, 0.48,
+            14, 0.55
+          ]);
+        } catch (_e) {}
+      }
+
+      for (const layer of buildingLayers) {
+        if (!map.getLayer(layer.id)) continue;
+        map.moveLayer(layer.id, firstSymbolId);
+        try {
+          map.setPaintProperty(layer.id, "fill-color", "#cbd5e1");
+          map.setPaintProperty(layer.id, "fill-outline-color", "#64748b");
+          map.setPaintProperty(layer.id, "fill-opacity", 0.78);
+        } catch (_e) {}
+      }
+
+      for (const layer of townBoundaryLayers) {
+        if (!map.getLayer(layer.id)) continue;
+        const id = layer.id.toLowerCase();
+
+        if (/country|admin[_-]?2|state|province|admin[_-]?4/i.test(id) && !/5|6|7|8|9|10/i.test(id)) {
+          try {
+            map.setLayoutProperty(layer.id, "visibility", "none");
+          } catch (_e) {}
+          continue;
+        }
+
+        map.moveLayer(layer.id, firstSymbolId);
+        try {
+          map.setLayoutProperty(layer.id, "visibility", "visible");
+          map.setLayerZoomRange(layer.id, 7, 24);
+          map.setPaintProperty(layer.id, "line-color", "#1f2937");
+          map.setPaintProperty(layer.id, "line-dasharray", [2.5, 1.5]);
+          map.setPaintProperty(layer.id, "line-width", [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            7, 0.8,
+            10, 1.4,
+            13, 2.2
+          ]);
+          map.setPaintProperty(layer.id, "line-opacity", 0.85);
+        } catch (_e) {}
+      }
+
+      if (vectorSourceName && !map.getLayer("enhanced-town-borders")) {
+        try {
+          map.addLayer(
             {
-                n: "GRIEF",
-                c: "Icedcave",
-                v: "Doggie",
-                s: 996,
-                videoId: "gB8slBPlOjc",
-                d: "A colossal, brutal continuation of Slaughterhouse gameplay design, pushing unmatched mechanical precision and extreme speed."
+              id: "enhanced-town-borders",
+              type: "line",
+              source: vectorSourceName,
+              "source-layer": "boundary",
+              minzoom: 7,
+              filter: [
+                "all",
+                [">=", ["to-number", ["get", "admin_level"]], 5],
+                ["!=", ["get", "maritime"], 1]
+              ],
+              paint: {
+                "line-color": "#111827",
+                "line-dasharray": [3, 1.5],
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  7, 0.85,
+                  10, 1.5,
+                  13, 2.3
+                ],
+                "line-opacity": 0.88
+              }
             },
-            {
-                n: "Artemis 13",
-                c: "mvngo",
-                v: "Zoink",
-                s: 992,
-                videoId: "FgjOM0ef1N8",
-                d: "A high-intensity extreme demon featuring punishing wave transitions and intense precision sync sections."
-            },
-            {
-                n: "Society",
-                c: "Neomarbilan",
-                v: "wPopoff",
-                s: 990,
-                videoId: "omG1VuyA92w",
-                d: "A highly intricate layout contrasted against sharp styling markers, demanding pinpoint input fluidity through brutal transitions."
-            },
-            {
-                n: "Flamewall",
-                c: "Narwall",
-                v: "Cuatrocientos",
-                s: 987,
-                videoId: "gwNYGFmo_WY",
-                d: "Flamewall is a highly demanding extreme demon known for intense layout sequences and long stamina requirements, creating a true barrier for players looking to conquer top positions on the demon index."
-            },
-            {
-                n: "Thinking Space II",
-                c: "DrCuber & CairoX",
-                v: "Zoink",
-                s: 984,
-                videoId: "F05aMR0F6YM",
-                d: "The official continuation of a notorious test of patience, upgraded with dense visual design and modern click syncing."
-            },
-            {
-                n: "Amethyst",
-                c: "Mist",
-                v: "wPopoff",
-                s: 981,
-                videoId: "OqGuNBi3_SU",
-                d: "A top tier challenge filled with fast transitions and precise wave timings, testing high level reflex patterns and deep mechanical knowledge."
-            },
-            {
-                n: "Tidal Wave",
-                c: "OniLink",
-                v: "Zoink",
-                s: 978,
-                videoId: "frjtBcNI6dI",
-                d: "A historic level with unforgettable wave sections and beach styling, maintaining its legendary reputation as a true gatekeeper."
-            },
-            {
-                n: "Green Bullet",
-                c: "Cherry Team",
-                v: "nickname",
-                s: 975,
-                videoId: "zfTqKYeqhTo",
-                d: "Added level featuring tight control and memory."
-            },
-            {
-                n: "ORBIT",
-                c: "MindCap",
-                v: "Zoink",
-                s: 972,
-                videoId: "5NImQ8clMOs",
-                d: "An extreme mega-collaboration focused entirely on highly optimized orb sequences and deceptive ship alignments."
-            },
-            {
-                n: "Sakupen Circles",
-                c: "Nick24",
-                v: "ad3us",
-                s: 969,
-                videoId: "DXdbTRjRylE",
-                d: "Legendary, incredibly tight unnerfed wave hell gauntlet section."
-            },
-            {
-                n: "Boobawamba",
-                c: "Akunakun",
-                v: "EastShark1",
-                s: 967,
-                videoId: "TAPij318cjE",
-                d: "An erratic mix of structural layouts and heavy memory challenges that require hours of pattern recognition."
-            },
-            {
-                n: "Antarctic Lights",
-                c: "declanlc",
-                v: "Axinity",
-                s: 964,
-                videoId: "Ii25Ypw_Cjs",
-                d: "An extraordinary cold-themed extreme demon testing extreme wave control and high-frequency precision movements."
-            },
-            {
-                n: "Quanteuse Processing",
-                c: "Renn241",
-                v: "Zoink",
-                s: 961,
-                videoId: "sRUO72zI2GQ",
-                d: "A beautifully dangerous gauntlet emphasizing perfect timing execution across structural obstacles."
-            },
-            {
-                n: "Penumbral",
-                c: "Cherry Team",
-                v: "w3rty",
-                s: 958,
-                videoId: "wcnA-6zp_94",
-                d: "A sleek project blending shadow design with cutting edge modern triggers to confuse and test advanced competitors."
-            },
-            {
-                n: "The Bloop",
-                c: "murkkat",
-                v: "Zoink",
-                s: 955,
-                videoId: "Pg3eJNp292U",
-                d: "An aquatic-themed titan pushing supreme wave control and high-paced click timings throughout its underwater environment."
-            },
-            {
-                n: "Subsuming Vortex",
-                c: "[TCD] Cursed", 
-                v: "Cursed",
-                s: 953,
-                videoId: "CLzkb9YMMEg",
-                d: "A fast-paced solo project with deep thematic elements, testing specialized high speed mechanics."
-            },
-            {
-                n: "Ashley Wave Trials",
-                c: "OddMod",
-                v: "Zoink",
-                s: 950,
-                videoId: "aTxt76U3e2Q",
-                d: "A vibrant pink-and-red challenge that presents dense wave tunnels and high frequency navigation challenges."
-            },
-            {
-                n: "Andromeda",
-                c: "Insxne97",
-                v: "taiago",
-                s: 947,
-                videoId: "fFtQxxepyDo",
-                d: "High pressure inputs meet cosmic themes, challenging extreme demon slayers to maintain nerves through multi-stage speed alterations."
-            },
-            {
-                n: "Ultra Paracosm",
-                c: "Renn241 & declanlc",
-                v: "Wity",
-                s: 945,
-                videoId: "4V24spYQWuE",
-                d: "An extreme expansion of classic Nine Circles gameplay dynamics, demanding razor-sharp reflexes and relentless wave control."
-            },
-            {
-                n: "KILLSTEALER",
-                c: "Rynoxiouss",
-                v: "kloone",
-                s: 942,
-                videoId: "uhH4oqWrsfo",
-                d: "A fast-paced and intensely chaotic extreme demon pushing high CPS and brutal wave-ship control sequences."
-            },
-            {
-                n: "Silent Clubstep",
-                c: "TheRealSailent",
-                v: "paqoe",
-                s: 939,
-                videoId: "GR4OMkS3SN8",
-                d: "The legendary historic level officially made possible, keeping its old school structure intact for modern testing."
-            },
-            {
-                n: "Anathema",
-                c: "nikrodox",
-                v: "Whizkid05",
-                s: 937,
-                videoId: "_uKwmjHmySI",
-                d: "Dark aesthetics meet unforgiving tight spaces, calling for impeccable input timings and absolute focus."
-            },
-            {
-                n: "Lesopowal",
-                c: "Cherry Team",
-                v: "bacon8880",
-                s: 934,
-                videoId: "EwDAZUgVTS8",
-                d: "An intensely demanding entry featuring tight click patterns and rapid control switches, setting a high benchmark on the list."
-            },
-            {
-                n: "Spectre",
-                c: "xander",
-                v: "PersonHuman42",
-                s: 931,
-                videoId: "T7FfTiH1G8k",
-                d: "Technical gameplay with awkward rhythms, keeping players on edge with non-standard layout metrics."
-            },
-            {
-                n: "Nullscapes",
-                c: "Exen",
-                v: "Zoink",
-                s: 928,
-                videoId: "C-KDhWkXlvI",
-                d: "A minimalist monochrome journey through structural voids, isolating the player to emphasize structural difficulty."
-            },
-            {
-                n: "Every End",
-                c: "MindCap",
-                v: "Hqmy",
-                s: 926,
-                videoId: "f-O_TnxIZBA",
-                d: "An exhausting endurance challenge tracking long play sequences, demanding consistent focus over extended track times."
-            },
-            {
-                n: "Avernus",
-                c: "PockeWindfish",
-                v: "Zoink",
-                s: 923,
-                videoId: "16Zh8jssanc",
-                d: "Hell themed trials heavily incorporating precise hitbox interactions that force absolute precision from the modern meta."
-            },
-            {
-                n: "FOREST OF SPIKES",
-                c: "Bims",
-                v: "Brian_Cheese",
-                s: 920,
-                videoId: "WJYh3dW8Bfo",
-                d: "An unforgiving labyrinth of hazard dense spike corridors requiring ultra-precise movements and unwavering consistency."
-            },
-            {
-                n: "Acheron",
-                c: "ryamu",
-                v: "Zoink",
-                s: 917,
-                videoId: "oh0FyZHZST8",
-                d: "The former absolute king of difficulty, demanding absolute perfection through tight spaces and intense portal shifts."
-            },
-            {
-                n: "Menace",
-                c: "Arraegen",
-                v: "Whizkid05",
-                s: 915,
-                videoId: "yvfq83hhwgI",
-                d: "A relentless dark test built to drain the stamina of the community's top players through narrow passageways."
-            },
-            {
-                n: "Defeated Circles",
-                c: "GXQ",
-                v: "Zoink",
-                s: 912,
-                videoId: "W9BAW2l1e9o",
-                d: "An advanced iteration of the Nine Circles design formula, combining tricky flashing wave segments with modern timings."
-            },
-            {
-                n: "Kyouki",
-                c: "Demishio",
-                v: "Demishio",
-                s: 909,
-                videoId: "OjbkiJW63OU",
-                d: "An incredibly fast solo journey emphasizing immediate reaction times and masterful control over complex inputs."
-            },
-            {
-                n: "KOCMOC",
-                c: "Cherry Team",
-                v: "Zoink",
-                s: 906,
-                videoId: "2CxE-UWCIG4",
-                d: "A stunning cosmic redrawing of slaughterhouse gameplay style, elevating the intensity with beautiful celestial visuals."
-            },
-            {
-                n: "Sacrifice",
-                c: "Laniakea",
-                v: "Laniakea",
-                s: 904,
-                videoId: "Sth67PA8XBU",
-                d: "A harrowing solo test of endurance demanding relentless mechanical precision across strict high-speed transitions."
-            },
-            {
-                n: "Abyss of Darkness",
-                c: "Kiba",
-                v: "Cursed",
-                s: 901,
-                videoId: "zjJCqqV2410",
-                d: "A legendary wall type challenge emphasizing sharp spikes and high danger margins at every intersection."
-            },
-            {
-                n: "Cognitohazard",
-                c: "MercuryDT",
-                v: "Whizkid05",
-                s: 899,
-                videoId: "AvP7ErH-gtI",
-                d: "A disorienting extreme demon filled with tricky sightreads, high-speed ship corridors, and intense timing gates."
-            },
-            {
-                n: "Tunnel of Despair",
-                c: "Exen",
-                v: "Zoink",
-                s: 898,
-                videoId: "0GC5og7gVS0",
-                d: "A claustrophobic experience inside dark pathways that tests short duration muscle memory and quick ship handling."
-            },
-            {
-                n: "Slaughterhouse",
-                c: "Icedcave",
-                v: "Doggie",
-                s: 895,
-                videoId: "mVg8LgrWaYQ",
-                d: "An atmospheric titan that relies on hyper tight gaps and intense acoustic rhythms to build pressure."
-            },
-            {
-                n: "Based After Based",
-                c: "Akunakun",
-                v: "DiamondSplash",
-                s: 892,
-                videoId: "_T1xofG2zqo",
-                d: "An ironic title hiding relentless timing sequences and demanding click sync mastery."
-            },
-            {
-                n: "Maniacal Chains",
-                c: "Exen",
-                v: "spcreat",
-                s: 889,
-                videoId: "TzeMJeIu6bY",
-                d: "An intense, chain-themed extreme demon built with unforgiving precision pathways and high-speed tight timings."
-            },
-            {
-                n: "Subterminal Point",
-                c: "SyQual",
-                v: "PoCle",
-                s: 886,
-                videoId: "Syh4W449IS4",
-                d: "A highly technical presentation featuring non-standard synchronization and irregular click groupings to trick veterans."
-            },
-            {
-                n: "Deimos",
-                c: "ItsHybrid",
-                v: "Doggie",
-                s: 883,
-                videoId: "b2yHaIk5zio",
-                d: "A stunning and precise test of nerve, bringing together dark atmospheric framing and tight modern timing metrics."
-            },
-            {
-                n: "Zorin",
-                c: "SnowEye",
-                v: "구아이",
-                s: 880,
-                videoId: "ci4lNcsSaVk",
-                d: "Technical 2.2 layout mapping that utilizes sudden camera shifts and alternative mechanics to test adaptability."
-            },
-            {
-                n: "CHIL",
-                c: "McCoco",
-                v: "McCoco",
-                s: 877,
-                videoId: "DROMiCc2ZRM",
-                d: "A full length 2.2 solo production showcasing creative mechanics enabled by the update's newest technical parameters."
-            },
-            {
-                n: "The Lightning Rod",
-                c: "lavatrex",
-                v: "lavatrex",
-                s: 874,
-                videoId: "DCbXHYwW7r0",
-                d: "An electric high speed experience that channels fast paced ship tracking alongside challenging multi-mode inputs."
+            firstSymbolId
+          );
+        } catch (_e) {}
+      }
+
+      for (const layer of roadCasingLayers) {
+        if (!map.getLayer(layer.id)) continue;
+        const id = layer.id.toLowerCase();
+        map.moveLayer(layer.id, firstSymbolId);
+
+        try {
+          if (/minor|residential|service|tertiary|unclassified/i.test(id)) {
+            map.setLayerZoomRange(layer.id, 10, 24);
+          }
+          map.setPaintProperty(layer.id, "line-color", "#1e293b");
+          map.setPaintProperty(layer.id, "line-opacity", 0.92);
+          map.setPaintProperty(layer.id, "line-width", [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            7, /motorway|trunk|primary/i.test(id) ? 2.4 : 0.8,
+            10, /motorway|trunk|primary/i.test(id) ? 4.2 : 2.2,
+            13, /motorway|trunk|primary/i.test(id) ? 7.5 : 4.5,
+            16, 12
+          ]);
+        } catch (_e) {}
+      }
+
+      for (const layer of roadFillLayers) {
+        if (!map.getLayer(layer.id)) continue;
+        const id = layer.id.toLowerCase();
+        map.moveLayer(layer.id, firstSymbolId);
+
+        const isMajor = /motorway|trunk|primary/i.test(id);
+        const isSecondary = /secondary|tertiary/i.test(id);
+
+        try {
+          if (!isMajor && !isSecondary) {
+            map.setLayerZoomRange(layer.id, 10, 24);
+          }
+
+          map.setPaintProperty(
+            layer.id,
+            "line-color",
+            isMajor ? "#fbbf24" : isSecondary ? "#fef08a" : "#ffffff"
+          );
+          map.setPaintProperty(layer.id, "line-opacity", 0.98);
+          map.setPaintProperty(layer.id, "line-width", [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            7, isMajor ? 1.4 : isSecondary ? 0.6 : 0.2,
+            10, isMajor ? 2.6 : isSecondary ? 1.6 : 1.1,
+            13, isMajor ? 5.2 : isSecondary ? 3.4 : 2.6,
+            16, isMajor ? 9.5 : 7.5
+          ]);
+        } catch (_e) {}
+      }
+
+      for (const layer of railwayLayers) {
+        if (!map.getLayer(layer.id)) continue;
+        map.moveLayer(layer.id, firstSymbolId);
+        try {
+          map.setPaintProperty(layer.id, "line-color", "#334155");
+          map.setPaintProperty(layer.id, "line-opacity", 0.75);
+        } catch (_e) {}
+      }
+
+      if (map.getLayer("ukraine-oblast-borders")) {
+        map.moveLayer("ukraine-oblast-borders", firstSymbolId);
+      }
+      if (map.getLayer("custom-country-border")) {
+        map.moveLayer("custom-country-border", firstSymbolId);
+      }
+    }
+
+    function addCountries(geojson) {
+      const features = geojson.features.map((feat, idx) => {
+        const props = feat.properties || {};
+        return {
+          ...feat,
+          id: feat.id ?? idx,
+          properties: {
+            ...props,
+            __fillColor: getCountryColor(props)
+          }
+        };
+      });
+
+      if (map.getSource("custom-countries")) {
+        map.getSource("custom-countries").setData({
+          type: "FeatureCollection",
+          features
+        });
+        return;
+      }
+
+      map.addSource("custom-countries", {
+        type: "geojson",
+        data: {
+          type: "FeatureCollection",
+          features
+        }
+      });
+
+      const beforeId = findFirstSymbolLayerId();
+
+      map.addLayer(
+        {
+          id: "custom-country-fill",
+          type: "fill",
+          source: "custom-countries",
+          paint: {
+            "fill-color": ["get", "__fillColor"],
+            "fill-opacity": COLORS.countryOpacity
+          }
+        },
+        beforeId
+      );
+
+      map.addLayer(
+        {
+          id: "custom-country-border",
+          type: "line",
+          source: "custom-countries",
+          paint: {
+            "line-color": COLORS.border,
+            "line-width": [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              2, 0.7,
+              5, 1.2,
+              10, 2.2
+            ],
+            "line-opacity": 0.95
+          }
+        },
+        beforeId
+      );
+    }
+
+    function isCrimeaFeature(props = {}) {
+      const codeCandidates = [
+        props.iso_3166_2,
+        props.code_hasc,
+        props.fips,
+        props.adm1_code
+      ].map((v) => (typeof v === "string" ? v.trim().toUpperCase() : ""));
+
+      if (codeCandidates.includes("UA-43") || codeCandidates.includes("UKR-43")) {
+        return true;
+      }
+
+      const nameCandidates = [
+        props.name,
+        props.name_en,
+        props.gn_name,
+        props.region
+      ].map(normalizeStr);
+
+      return nameCandidates.some((n) => n.includes("crimea") || n.includes("krym") || n.includes("sevastopol"));
+    }
+
+    function isUkraineOblastFeature(props = {}) {
+      const adminCandidates = [
+        props.admin,
+        props.ADMIN,
+        props.geonunit,
+        props.sov_a3,
+        props.adm0_a3
+      ].map(normalizeStr);
+
+      const iso2Candidates = [
+        props.iso_a2,
+        props.ISO_A2
+      ].map((v) => (typeof v === "string" ? v.trim().toUpperCase() : ""));
+
+      return (
+        adminCandidates.includes("ukraine") ||
+        adminCandidates.includes("ukr") ||
+        iso2Candidates.includes("UA")
+      );
+    }
+
+    function addOblasts(geojson) {
+      const ukraineOblasts = [];
+      const crimeaFeatures = [];
+
+      for (const feat of geojson.features) {
+        const props = feat.properties || {};
+        if (!isUkraineOblastFeature(props)) continue;
+
+        ukraineOblasts.push(feat);
+        if (isCrimeaFeature(props)) {
+          crimeaFeatures.push(feat);
+        }
+      }
+
+      if (!map.getSource("ukraine-oblasts")) {
+        map.addSource("ukraine-oblasts", {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: ukraineOblasts }
+        });
+      } else {
+        map.getSource("ukraine-oblasts").setData({
+          type: "FeatureCollection",
+          features: ukraineOblasts
+        });
+      }
+
+      if (!map.getSource("crimea-region")) {
+        map.addSource("crimea-region", {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: crimeaFeatures }
+        });
+      } else {
+        map.getSource("crimea-region").setData({
+          type: "FeatureCollection",
+          features: crimeaFeatures
+        });
+      }
+
+      const beforeId = findFirstSymbolLayerId();
+
+      if (!map.getLayer("crimea-fill")) {
+        map.addLayer(
+          {
+            id: "crimea-fill",
+            type: "fill",
+            source: "crimea-region",
+            paint: {
+              "fill-color": COLORS.crimea,
+              "fill-opacity": COLORS.crimeaOpacity
             }
-        ];
+          },
+          beforeId
+        );
+      }
 
-        const levels = rawLevels.map((lvl, index) => ({
-            ...lvl,
-            r: index + 1
-        }));
+      if (!map.getLayer("ukraine-oblast-borders")) {
+        map.addLayer(
+          {
+            id: "ukraine-oblast-borders",
+            type: "line",
+            source: "ukraine-oblasts",
+            paint: {
+              "line-color": COLORS.oblastBorder,
+              "line-width": [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                3, 0.7,
+                6, 1.2,
+                10, 2.0
+              ],
+              "line-opacity": 0.92
+            }
+          },
+          beforeId
+        );
+      }
+    }
 
-        let selectedId = null;
+    function extractDeepStateFeatureCollection(payload) {
+      if (!payload || typeof payload !== "object") {
+        throw new Error("Empty DeepStateMap response");
+      }
+      if (payload.type === "FeatureCollection" && Array.isArray(payload.features)) {
+        return {
+          fc: payload,
+          updatedAt: payload.datetime || payload.createdAt || payload.updatedAt || null
+        };
+      }
+      if (payload.map && payload.map.type === "FeatureCollection" && Array.isArray(payload.map.features)) {
+        return {
+          fc: payload.map,
+          updatedAt: payload.datetime || payload.createdAt || payload.updatedAt || null
+        };
+      }
+      throw new Error("Unexpected DeepStateMap payload structure");
+    }
 
-        function render() {
-            const listEl = document.getElementById('list');
-            const searchVal = document.getElementById('search').value.toLowerCase();
-            const sortVal = document.getElementById('sort').value;
+    function classifyDeepStateFeature(props = {}, sourceHint = "") {
+      const labelText = [
+        props.name,
+        props.title,
+        props.status,
+        props.description
+      ]
+        .map(normalizeStr)
+        .join(" ");
 
-            let filtered = levels.filter(lvl => 
-                lvl.n.toLowerCase().includes(searchVal) || 
-                lvl.c.toLowerCase().includes(searchVal) ||
-                lvl.v.toLowerCase().includes(searchVal)
+      const fillHex = normalizeStr(props.fill || props["marker-color"] || props.color || "");
+
+      if (
+        labelText.includes("звільнено") ||
+        labelText.includes("liberated") ||
+        fillHex === "#008000" ||
+        fillHex === "#2e7d32" ||
+        fillHex === "#388e3c"
+      ) {
+        return "liberated";
+      }
+
+      if (
+        labelText.includes("невідомий") ||
+        labelText.includes("unknown status") ||
+        labelText.includes("contested") ||
+        labelText.includes("gray zone") ||
+        labelText.includes("grey zone") ||
+        fillHex === "#bca9a9" ||
+        fillHex === "#808080" ||
+        fillHex === "#9e9e9e"
+      ) {
+        return "contested";
+      }
+
+      if (
+        labelText.includes("окуповано") ||
+        labelText.includes("occupied") ||
+        labelText.includes("ордло") ||
+        labelText.includes("crimea") ||
+        labelText.includes("крим") ||
+        fillHex === "#a52a2a" ||
+        fillHex === "#d32f2f" ||
+        fillHex === "#c62828" ||
+        fillHex === "#ff0000" ||
+        sourceHint === "github-occupied-mirror"
+      ) {
+        return "occupied";
+      }
+
+      return "occupied";
+    }
+
+    async function getGithubArchiveFiles(forceRefresh = false) {
+      if (cachedGithubTreeFiles && !forceRefresh) {
+        return cachedGithubTreeFiles;
+      }
+
+      const treeData = await fetchJSON(DEEPSTATE_GITHUB_TREE_URL, "DeepState GitHub tree", forceRefresh);
+      if (!treeData || !Array.isArray(treeData.tree)) {
+        throw new Error("Invalid GitHub repository tree response");
+      }
+
+      cachedGithubTreeFiles = treeData.tree
+        .filter((item) => item.type === "blob" && /^data\/deepstatemap_data_\d{8}\.geojson$/i.test(item.path))
+        .map((item) => {
+          const m = item.path.match(/(\d{4})(\d{2})(\d{2})/);
+          const isoDate = m ? `${m[1]}-${m[2]}-${m[3]}` : "";
+          return {
+            path: item.path,
+            isoDate,
+            timestamp: isoDate ? Date.parse(`${isoDate}T00:00:00Z`) : 0
+          };
+        })
+        .sort((a, b) => a.timestamp - b.timestamp);
+
+      return cachedGithubTreeFiles;
+    }
+
+    async function loadLatestAndBaselineDeepStateData(lookbackDays = 14, forceRefresh = false) {
+      let latestResult = null;
+
+      // 1. Try live DeepStateMap API first for real-time updates
+      try {
+        const directPayload = await fetchJSON(DEEPSTATE_DIRECT_URL, "DeepStateMap direct API", forceRefresh);
+        const { fc, updatedAt } = extractDeepStateFeatureCollection(directPayload);
+        latestResult = {
+          fc,
+          sourceLabel: "DeepStateMap.Live (/api/history/last)",
+          sourceHint: "direct",
+          updatedAt
+        };
+      } catch (directErr) {
+        console.warn("Direct DeepStateMap API unavailable (likely CORS), falling back to daily mirror:", directErr);
+      }
+
+      // 2. Load daily archive index for baseline comparison (and fallback if direct API was blocked)
+      let baselineResult = null;
+      try {
+        const files = await getGithubArchiveFiles(forceRefresh);
+        if (files.length > 0) {
+          const newestEntry = files[files.length - 1];
+
+          if (!latestResult) {
+            const mirrorFC = await loadGeoJSON(
+              DEEPSTATE_GITHUB_RAW_BASE + newestEntry.path,
+              "DeepState latest snapshot",
+              forceRefresh
             );
+            latestResult = {
+              fc: mirrorFC,
+              sourceLabel: `cyterat/deepstate-map-data (${newestEntry.isoDate})`,
+              sourceHint: "github-occupied-mirror",
+              updatedAt: newestEntry.isoDate
+            };
+          }
 
-            if (sortVal === 'low-score') {
-                filtered.sort((a, b) => a.s - b.s);
-            } else if (sortVal === 'alphabetical') {
-                filtered.sort((a, b) => a.n.localeCompare(b.n));
-            } else {
-                filtered.sort((a, b) => a.r - b.r);
+          // Find snapshot closest to lookbackDays prior
+          const referenceTime = latestResult.updatedAt && !Number.isNaN(Date.parse(latestResult.updatedAt))
+            ? Date.parse(latestResult.updatedAt)
+            : newestEntry.timestamp;
+          const targetTime = referenceTime - lookbackDays * 24 * 60 * 60 * 1000;
+
+          let bestBaseline = files[0];
+          let minDiff = Math.abs(files[0].timestamp - targetTime);
+          for (const f of files) {
+            if (f.timestamp >= referenceTime) continue;
+            const diff = Math.abs(f.timestamp - targetTime);
+            if (diff < minDiff) {
+              minDiff = diff;
+              bestBaseline = f;
+            }
+          }
+
+          if (bestBaseline && bestBaseline.timestamp < referenceTime) {
+            const baselineFC = await loadGeoJSON(
+              DEEPSTATE_GITHUB_RAW_BASE + bestBaseline.path,
+              `DeepState baseline (${bestBaseline.isoDate})`,
+              false
+            );
+            baselineResult = {
+              fc: baselineFC,
+              dateLabel: bestBaseline.isoDate,
+              sourceHint: "github-occupied-mirror"
+            };
+          }
+        }
+      } catch (archiveErr) {
+        console.warn("Historical baseline fetch failed:", archiveErr);
+      }
+
+      if (!latestResult) {
+        throw new Error("Unable to load DeepStateMap data from live API or GitHub mirror.");
+      }
+
+      return { latest: latestResult, baseline: baselineResult };
+    }
+
+    /**
+     * Extracts valid Polygon/MultiPolygon features for a target category and filters
+     * out static Crimea/Russia polygons so Turf diff focuses strictly on active frontline sectors.
+     */
+    function extractOccupiedPolygons(fc, sourceHint) {
+      const polygons = [];
+      for (const feat of fc.features) {
+        if (!feat || !feat.geometry) continue;
+        const gType = feat.geometry.type;
+        if (gType !== "Polygon" && gType !== "MultiPolygon") continue;
+
+        const cat = classifyDeepStateFeature(feat.properties || {}, sourceHint);
+        if (cat !== "occupied") continue;
+
+        const flat = turf.flatten(feat);
+        for (const poly of flat.features) {
+          if (!poly.geometry || poly.geometry.coordinates.length === 0) continue;
+          // Exclude static Crimea peninsula polygon (lat < 46.2 and lon < 36.7) to speed up diff
+          const bbox = turf.bbox(poly);
+          const isCrimeaOnly = bbox[3] < 46.25 && bbox[2] < 36.7 && bbox[0] > 32.0;
+          if (isCrimeaOnly) continue;
+          polygons.push(poly);
+        }
+      }
+      return polygons;
+    }
+
+    /**
+     * Safely dissolves an array of Polygon features into a single Polygon/MultiPolygon using Turf v7.
+     */
+    function safeUnionPolygons(polys) {
+      if (!polys || polys.length === 0) return null;
+      let acc = polys[0];
+      for (let i = 1; i < polys.length; i++) {
+        try {
+          const merged = turf.union(turf.featureCollection([acc, polys[i]]));
+          if (merged) acc = merged;
+        } catch (_e) {
+          // Skip malformed ring if encountered
+        }
+      }
+      return acc;
+    }
+
+    /**
+     * Computes territorial advance polygons (A minus B) and generates directional arrow points
+     * pointing from the previous frontline edge toward the center of each advance pocket.
+     */
+    function computeAdvanceSector(newUnion, oldUnion, side) {
+      const advancePolys = [];
+      const arrowPoints = [];
+      if (!newUnion || !oldUnion || typeof turf === "undefined") {
+        return { advancePolys, arrowPoints };
+      }
+
+      let diffResult = null;
+      try {
+        diffResult = turf.difference(turf.featureCollection([newUnion, oldUnion]));
+      } catch (err) {
+        console.warn(`Turf difference error for ${side}:`, err);
+        return { advancePolys, arrowPoints };
+      }
+
+      if (!diffResult) return { advancePolys, arrowPoints };
+
+      let oldBoundaryLines = null;
+      try {
+        oldBoundaryLines = turf.flatten(turf.polygonToLine(oldUnion));
+      } catch (_e) {}
+
+      const pieces = turf.flatten(diffResult).features;
+      for (const piece of pieces) {
+        if (!piece || !piece.geometry) continue;
+        const areaSqKm = turf.area(piece) / 1_000_000;
+        // Filter out sub-0.15 km² coordinate jitter/slivers
+        if (areaSqKm < 0.15) continue;
+
+        piece.properties = {
+          side,
+          areaSqKm: Number(areaSqKm.toFixed(2))
+        };
+        advancePolys.push(piece);
+
+        // Compute directional arrow from closest point on old frontline to interior of advance pocket
+        try {
+          const interiorPt = turf.pointOnFeature(piece);
+          let bearing = side === "ru" ? 270 : 90;
+
+          if (oldBoundaryLines && oldBoundaryLines.features.length > 0) {
+            let bestNearest = null;
+            let bestDist = Infinity;
+
+            for (const lineFeat of oldBoundaryLines.features) {
+              if (!lineFeat.geometry || lineFeat.geometry.type !== "LineString") continue;
+              const snapped = turf.nearestPointOnLine(lineFeat, interiorPt, { units: "kilometers" });
+              const d = snapped?.properties?.dist ?? Infinity;
+              if (d < bestDist) {
+                bestDist = d;
+                bestNearest = snapped;
+              }
             }
 
-            listEl.innerHTML = '';
-            filtered.forEach(lvl => {
-                const card = document.createElement('div');
-                card.className = `card ${selectedId === lvl.r ? 'active' : ''}`;
-                card.onclick = () => selectLevel(lvl.r);
-
-                const thumbUrl = lvl.videoId ? `https://img.youtube.com/vi/${lvl.videoId}/mqdefault.jpg` : 'https://via.placeholder.com/120x68?text=No+Video';
-
-                card.innerHTML = `
-                    <div class="rank-badge">#${lvl.r}</div>
-                    <img class="thumb" src="${thumbUrl}" alt="${lvl.n}">
-                    <div class="info">
-                        <div class="name">${lvl.n}</div>
-                        <div class="meta">by ${lvl.c} | Verified by ${lvl.v}</div>
-                    </div>
-                `;
-                listEl.appendChild(card);
-            });
-        }
-
-        function selectLevel(rank) {
-            selectedId = rank;
-            render();
-            const lvl = levels.find(l => l.r === rank);
-            const panel = document.getElementById('panel');
-
-            const thumbUrl = lvl.videoId ? `https://img.youtube.com/vi/${lvl.videoId}/hqdefault.jpg` : 'https://via.placeholder.com/400x225?text=No+Preview';
-            const ytLink = lvl.videoId ? `https://www.youtube.com/watch?v=${lvl.videoId}` : '#';
-
-            panel.innerHTML = `
-                <div>
-                    <span style="font-size: 14px; font-weight: bold; color: var(--accent-color);">RANK #${lvl.r}</span>
-                    <h2 style="margin: 4px 0 0 0; font-size: 28px;">${lvl.n}</h2>
-                    <div style="font-size: 14px; opacity: 0.8; margin-top: 4px;">Created by <b>${lvl.c}</b></div>
-                    <div style="font-size: 14px; opacity: 0.8;">Verified by <b>${lvl.v}</b></div>
-                </div>
-                <img src="${thumbUrl}" alt="${lvl.n}">
-                <div style="display: flex; gap: 15px; font-size: 14px; border-bottom: 1px solid var(--border-color); padding-bottom: 15px;">
-                    <div><b>Score:</b> ${lvl.s}</div>
-                </div>
-                <div class="desc">${lvl.d}</div>
-
-                ${lvl.videoId ? `<a href="${ytLink}" target="_blank" class="panel-action-btn">Watch Verification Video</a>` : ''}
-            `;
-        }
-
-        function toggleTheme() {
-            const currentTheme = document.documentElement.getAttribute('data-theme');
-            if (currentTheme === 'light') {
-                document.documentElement.removeAttribute('data-theme');
-            } else {
-                document.documentElement.setAttribute('data-theme', 'light');
+            if (bestNearest && bestDist < 80) {
+              bearing = turf.bearing(bestNearest, interiorPt);
             }
+          }
+
+          arrowPoints.push({
+            type: "Feature",
+            geometry: interiorPt.geometry,
+            properties: {
+              side,
+              bearing,
+              areaSqKm: Number(areaSqKm.toFixed(2)),
+              icon: side === "ru" ? "ru-advance-arrow" : "ua-advance-arrow"
+            }
+          });
+        } catch (_e) {}
+      }
+
+      return { advancePolys, arrowPoints };
+    }
+
+    function renderAdvances(latestFc, latestHint, baselineObj) {
+      let ruPolys = [];
+      let uaPolys = [];
+      let allArrows = [];
+
+      if (baselineObj && baselineObj.fc && typeof turf !== "undefined") {
+        const latestOccupiedPolys = extractOccupiedPolygons(latestFc, latestHint);
+        const baselineOccupiedPolys = extractOccupiedPolygons(baselineObj.fc, baselineObj.sourceHint);
+
+        const latestUnion = safeUnionPolygons(latestOccupiedPolys);
+        const baselineUnion = safeUnionPolygons(baselineOccupiedPolys);
+
+        // Russian advances = newly occupied areas not occupied in baseline
+        const ruResult = computeAdvanceSector(latestUnion, baselineUnion, "ru");
+        ruPolys = ruResult.advancePolys;
+
+        // Ukrainian advances = previously occupied areas no longer occupied in latest
+        const uaResult = computeAdvanceSector(baselineUnion, latestUnion, "ua");
+        uaPolys = uaResult.advancePolys;
+
+        allArrows = [...ruResult.arrowPoints, ...uaResult.arrowPoints];
+      }
+
+      const sources = [
+        { id: "recent-advances-ru", data: { type: "FeatureCollection", features: ruPolys } },
+        { id: "recent-advances-ua", data: { type: "FeatureCollection", features: uaPolys } },
+        { id: "recent-advances-arrows", data: { type: "FeatureCollection", features: allArrows } }
+      ];
+
+      for (const src of sources) {
+        if (!map.getSource(src.id)) {
+          map.addSource(src.id, { type: "geojson", data: src.data });
+        } else {
+          map.getSource(src.id).setData(src.data);
+        }
+      }
+
+      const beforeId = findFirstSymbolLayerId();
+
+      if (!map.getLayer("recent-advances-ru-fill")) {
+        map.addLayer(
+          {
+            id: "recent-advances-ru-fill",
+            type: "fill",
+            source: "recent-advances-ru",
+            paint: {
+              "fill-color": COLORS.ruAdvanceFill,
+              "fill-opacity": COLORS.advanceOpacity
+            }
+          },
+          beforeId
+        );
+        map.addLayer(
+          {
+            id: "recent-advances-ru-outline",
+            type: "line",
+            source: "recent-advances-ru",
+            paint: {
+              "line-color": COLORS.ruAdvanceLine,
+              "line-width": 1.8,
+              "line-opacity": 0.95
+            }
+          },
+          beforeId
+        );
+      }
+
+      if (!map.getLayer("recent-advances-ua-fill")) {
+        map.addLayer(
+          {
+            id: "recent-advances-ua-fill",
+            type: "fill",
+            source: "recent-advances-ua",
+            paint: {
+              "fill-color": COLORS.uaAdvanceFill,
+              "fill-opacity": COLORS.advanceOpacity
+            }
+          },
+          beforeId
+        );
+        map.addLayer(
+          {
+            id: "recent-advances-ua-outline",
+            type: "line",
+            source: "recent-advances-ua",
+            paint: {
+              "line-color": COLORS.uaAdvanceLine,
+              "line-width": 1.8,
+              "line-opacity": 0.95
+            }
+          },
+          beforeId
+        );
+      }
+
+      if (!map.getLayer("recent-advances-arrows")) {
+        map.addLayer({
+          id: "recent-advances-arrows",
+          type: "symbol",
+          source: "recent-advances-arrows",
+          minzoom: 6,
+          layout: {
+            "icon-image": ["get", "icon"],
+            "icon-rotate": ["get", "bearing"],
+            "icon-rotation-alignment": "map",
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true,
+            "icon-size": [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              6, 0.34,
+              8, 0.50,
+              10, 0.68,
+              13, 0.85
+            ]
+          },
+          paint: {
+            "icon-opacity": 0.96
+          }
+        });
+      }
+
+      const ruTotalKm2 = ruPolys.reduce((sum, f) => sum + (f.properties?.areaSqKm || 0), 0);
+      const uaTotalKm2 = uaPolys.reduce((sum, f) => sum + (f.properties?.areaSqKm || 0), 0);
+
+      return {
+        ruPockets: ruPolys.length,
+        uaPockets: uaPolys.length,
+        ruTotalKm2: ruTotalKm2.toFixed(1),
+        uaTotalKm2: uaTotalKm2.toFixed(1)
+      };
+    }
+
+    function addDeepStateFrontlines(fc, sourceHint) {
+      const occupiedFeatures = [];
+      const contestedFeatures = [];
+
+      for (const feat of fc.features) {
+        if (!feat || !feat.geometry) continue;
+        const geomType = feat.geometry.type;
+        if (geomType !== "Polygon" && geomType !== "MultiPolygon") continue;
+
+        const category = classifyDeepStateFeature(feat.properties || {}, sourceHint);
+        if (category === "liberated") continue;
+
+        if (category === "contested") {
+          contestedFeatures.push(feat);
+        } else {
+          occupiedFeatures.push(feat);
+        }
+      }
+
+      const layerSpecs = [
+        {
+          id: "deepstate-occupied",
+          features: occupiedFeatures,
+          fillColor: COLORS.occupied,
+          fillOpacity: COLORS.occupiedOpacity,
+          lineColor: COLORS.occupiedLine,
+          lineWidth: 1.3
+        },
+        {
+          id: "deepstate-contested",
+          features: contestedFeatures,
+          fillColor: COLORS.contested,
+          fillOpacity: COLORS.contestedOpacity,
+          lineColor: COLORS.contestedLine,
+          lineWidth: 1.3
+        }
+      ];
+
+      const beforeId = findFirstSymbolLayerId();
+
+      for (const spec of layerSpecs) {
+        const data = { type: "FeatureCollection", features: spec.features };
+        if (!map.getSource(spec.id)) {
+          map.addSource(spec.id, { type: "geojson", data });
+        } else {
+          map.getSource(spec.id).setData(data);
         }
 
-        // Initialize rendering on load
-        render();
-    </script>
+        if (!map.getLayer(`${spec.id}-fill`)) {
+          map.addLayer(
+            {
+              id: `${spec.id}-fill`,
+              type: "fill",
+              source: spec.id,
+              paint: {
+                "fill-color": spec.fillColor,
+                "fill-opacity": spec.fillOpacity
+              }
+            },
+            beforeId
+          );
+        }
+
+        if (!map.getLayer(`${spec.id}-outline`)) {
+          map.addLayer(
+            {
+              id: `${spec.id}-outline`,
+              type: "line",
+              source: spec.id,
+              paint: {
+                "line-color": spec.lineColor,
+                "line-width": spec.lineWidth,
+                "line-opacity": 0.85
+              }
+            },
+            beforeId
+          );
+        }
+      }
+
+      if (map.getLayer("crimea-fill")) {
+        map.moveLayer("crimea-fill", beforeId);
+      }
+
+      return {
+        occupiedCount: occupiedFeatures.length,
+        contestedCount: contestedFeatures.length
+      };
+    }
+
+    function moveLabelsAndArrowsToTop() {
+      const style = map.getStyle();
+      if (!style || !Array.isArray(style.layers)) return;
+
+      const symbolLayers = style.layers.filter((l) => l.type === "symbol");
+      for (const layer of symbolLayers) {
+        if (map.getLayer(layer.id)) {
+          map.moveLayer(layer.id);
+        }
+      }
+      if (map.getLayer("recent-advances-arrows")) {
+        map.moveLayer("recent-advances-arrows");
+      }
+    }
+
+    async function refreshDeepStateLayers(forceRefresh = false) {
+      syncNowBtn.disabled = true;
+      setStatus(`Syncing DeepStateMap & computing ${selectedLookbackDays}d advances...`, "#2563eb");
+
+      try {
+        const { latest, baseline } = await loadLatestAndBaselineDeepStateData(selectedLookbackDays, forceRefresh);
+        const counts = addDeepStateFrontlines(latest.fc, latest.sourceHint);
+        const advStats = renderAdvances(latest.fc, latest.sourceHint, baseline);
+
+        // Keep town roads & borders sharp on top of political and advance fills
+        enhanceTownRoadsAndBorders();
+        moveLabelsAndArrowsToTop();
+
+        const syncTimeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        const latestDateStr = latest.updatedAt ? `Latest: ${latest.updatedAt}` : "Latest snapshot";
+        const baselineDateStr = baseline ? ` vs ${baseline.dateLabel}` : "";
+
+        frontlineSourceNoteEl.innerHTML =
+          `<strong>Source:</strong> ${latest.sourceLabel} (${latestDateStr}${baselineDateStr})<br/>` +
+          `<strong>${selectedLookbackDays}d Advances:</strong> RU +${advStats.ruTotalKm2} km² (${advStats.ruPockets} sectors) · UA +${advStats.uaTotalKm2} km² (${advStats.uaPockets} sectors)`;
+
+        setStatus(`DeepState synced at ${syncTimeStr} (${selectedLookbackDays}d advances active).`, "#16a34a");
+      } catch (err) {
+        console.warn("DeepStateMap sync error:", err);
+        frontlineSourceNoteEl.textContent = `DeepStateMap sync error: ${err.message}`;
+        setStatus("DeepState sync failed; check network/CORS.", "#d97706");
+      } finally {
+        syncNowBtn.disabled = false;
+      }
+    }
+
+    // Wire up lookback window buttons (7d, 14d, 30d) and Sync Now button
+    document.querySelectorAll(".window-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const days = Number(btn.getAttribute("data-days"));
+        if (!days || days === selectedLookbackDays) return;
+        selectedLookbackDays = days;
+        document.querySelectorAll(".window-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        refreshDeepStateLayers(false);
+      });
+    });
+
+    syncNowBtn.addEventListener("click", () => {
+      refreshDeepStateLayers(true);
+    });
+
+    map.on("load", async () => {
+      try {
+        registerAdvanceArrowIcons();
+        removeMaritimeBoundaries();
+        improveLabels();
+        setStatus("Loading country & oblast boundaries...", "#2563eb");
+
+        const [countriesResult, oblastResult] = await Promise.allSettled([
+          loadGeoJSON(COUNTRIES_GEOJSON_URL, "Countries GeoJSON"),
+          loadGeoJSON(OBLASTS_GEOJSON_URL, "Oblasts GeoJSON")
+        ]);
+
+        if (countriesResult.status === "fulfilled") {
+          addCountries(countriesResult.value);
+        } else {
+          throw countriesResult.reason;
+        }
+
+        if (oblastResult.status === "fulfilled") {
+          addOblasts(oblastResult.value);
+        } else {
+          console.warn("Oblast layer failed:", oblastResult.reason);
+        }
+
+        enhanceTownRoadsAndBorders();
+        moveLabelsAndArrowsToTop();
+
+        await refreshDeepStateLayers(true);
+
+        // Keep map automatically updated with DeepState's latest data
+        setInterval(() => {
+          refreshDeepStateLayers(true);
+        }, AUTO_REFRESH_MS);
+      } catch (countryErr) {
+        console.error("Failed to initialize map layers:", countryErr);
+        setStatus(`Map data error: ${countryErr.message}`, "#dc2626");
+      }
+    });
+  </script>
 </body>
 </html>
