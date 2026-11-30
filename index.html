@@ -249,7 +249,7 @@
       <span>Town, municipal & district borders</span>
     </div>
     <div class="legend-note" id="frontline-source-note">
-      Frontline polygons: connecting to DeepStateMap.Live...
+      Frontline polygons: loading from DeepStateMap.Live (with GitHub mirror fallback)...
     </div>
   </div>
 
@@ -260,13 +260,12 @@
     const COUNTRIES_GEOJSON_URL = "https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson";
     const OBLASTS_GEOJSON_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson";
 
-    // Primary DeepStateMap endpoints + GitHub daily mirror
-    const DEEPSTATE_DIRECT_LAST_URL = "https://deepstatemap.live/api/history/last";
-    const DEEPSTATE_DIRECT_LIST_URL = "https://deepstatemap.live/api/history";
+    // Primary DeepStateMap latest snapshot endpoint + GitHub daily mirror fallback
+    const DEEPSTATE_DIRECT_URL = "https://deepstatemap.live/api/history/last";
     const DEEPSTATE_GITHUB_TREE_URL = "https://api.github.com/repos/cyterat/deepstate-map-data/git/trees/main?recursive=1";
     const DEEPSTATE_GITHUB_RAW_BASE = "https://raw.githubusercontent.com/cyterat/deepstate-map-data/main/";
 
-    const LOOKBACK_DAYS = 7; // Strictly locked to 7-day advances
+    const LOOKBACK_DAYS = 7;
     const DAY_MS = 24 * 60 * 60 * 1000;
     const AUTO_REFRESH_MS = 15 * 60 * 1000;
 
@@ -292,8 +291,6 @@
       advanceOpacity: 0.82
     };
 
-    let cachedGithubTreeFiles = null;
-
     const statusMessageEl = document.getElementById("status-message");
     const statusDotEl = document.getElementById("status-dot");
     const frontlineSourceNoteEl = document.getElementById("frontline-source-note");
@@ -317,12 +314,8 @@
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
 
-    async function fetchJSON(url, label, bypassCache = false) {
-      const fetchUrl = bypassCache
-        ? `${url}${url.includes("?") ? "&" : "?"}_ts=${Date.now()}`
-        : url;
-
-      const response = await fetch(fetchUrl, bypassCache ? { cache: "no-store" } : undefined);
+    async function fetchJSON(url, label) {
+      const response = await fetch(url);
       if (!response.ok) {
         throw new Error(`${label} HTTP ${response.status}`);
       }
@@ -335,8 +328,8 @@
       }
     }
 
-    async function loadGeoJSON(url, label, bypassCache = false) {
-      const data = await fetchJSON(url, label, bypassCache);
+    async function loadGeoJSON(url, label) {
+      const data = await fetchJSON(url, label);
       if (!data || data.type !== "FeatureCollection" || !Array.isArray(data.features)) {
         throw new Error(`${label} is not a valid GeoJSON FeatureCollection`);
       }
@@ -345,6 +338,35 @@
 
     function normalizeStr(val) {
       return typeof val === "string" ? val.trim().toLowerCase() : "";
+    }
+
+    /**
+     * Safely parses Unix seconds, Unix milliseconds, or date strings into a valid epoch ms
+     * without ever throwing RangeError on non-ISO DeepState timestamps.
+     */
+    function parseSafeTimestampMs(raw) {
+      if (raw == null) return null;
+      if (typeof raw === "number" && Number.isFinite(raw)) {
+        return raw < 1e12 ? raw * 1000 : raw;
+      }
+      if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        if (!trimmed) return null;
+        if (/^\d+$/.test(trimmed)) {
+          const num = Number(trimmed);
+          return num < 1e12 ? num * 1000 : num;
+        }
+        const parsed = Date.parse(trimmed);
+        if (!Number.isNaN(parsed)) return parsed;
+      }
+      return null;
+    }
+
+    function formatIsoDateFromMs(ms) {
+      if (typeof ms !== "number" || !Number.isFinite(ms)) return null;
+      const d = new Date(ms);
+      if (Number.isNaN(d.getTime())) return null;
+      return d.toISOString().slice(0, 10);
     }
 
     /**
@@ -486,10 +508,6 @@
       return symbolLayer ? symbolLayer.id : undefined;
     }
 
-    /**
-     * Keeps urban footprints, municipal/town borders, and town road networks
-     * crisp and visible above all political and territorial advance fills.
-     */
     function enhanceTownRoadsAndBorders() {
       const style = map.getStyle();
       if (!style || !Array.isArray(style.layers)) return;
@@ -976,158 +994,102 @@
       return "occupied";
     }
 
-    async function getGithubArchiveFiles(forceRefresh = false) {
-      if (cachedGithubTreeFiles && !forceRefresh) {
-        return cachedGithubTreeFiles;
-      }
-
-      const treeData = await fetchJSON(DEEPSTATE_GITHUB_TREE_URL, "DeepState GitHub tree", forceRefresh);
-      if (!treeData || !Array.isArray(treeData.tree)) {
-        throw new Error("Invalid GitHub repository tree response");
-      }
-
-      cachedGithubTreeFiles = treeData.tree
-        .filter((item) => item.type === "blob" && /^data\/deepstatemap_data_\d{8}\.geojson$/i.test(item.path))
-        .map((item) => {
-          const m = item.path.match(/(\d{4})(\d{2})(\d{2})/);
-          const isoDate = m ? `${m[1]}-${m[2]}-${m[3]}` : "";
-          return {
-            path: item.path,
-            isoDate,
-            timestamp: isoDate ? Date.parse(`${isoDate}T00:00:00Z`) : 0
-          };
-        })
-        .sort((a, b) => a.timestamp - b.timestamp);
-
-      return cachedGithubTreeFiles;
-    }
-
-    /**
-     * Loads the latest DeepStateMap snapshot and the exact 7-day-prior baseline snapshot.
-     * Attempts DeepStateMap's direct API first so both latest and 7d baseline share identical
-     * schema/precision, then falls back cleanly to the daily GitHub archive.
-     */
-    async function loadLatestAnd7DayBaseline(forceRefresh = false) {
+    async function loadLatestAnd7DayBaseline() {
       let latestResult = null;
       let baselineResult = null;
 
-      // 1. Try direct DeepStateMap live API
+      // 1. Try direct DeepStateMap live endpoint (same clean fetch as original working script)
       try {
-        const directPayload = await fetchJSON(DEEPSTATE_DIRECT_LAST_URL, "DeepStateMap direct API", forceRefresh);
+        const directPayload = await fetchJSON(DEEPSTATE_DIRECT_URL, "DeepStateMap direct API");
         const { fc, updatedAt } = extractDeepStateFeatureCollection(directPayload);
+        const parsedMs = parseSafeTimestampMs(updatedAt);
         latestResult = {
           fc,
           sourceLabel: "DeepStateMap.Live (/api/history/last)",
           sourceHint: "direct",
-          updatedAt
+          updatedAt: formatIsoDateFromMs(parsedMs) || (updatedAt != null ? String(updatedAt) : null),
+          timestampMs: parsedMs
         };
+      } catch (directErr) {
+        console.warn("Direct DeepStateMap API failed, trying GitHub mirror:", directErr);
+      }
 
-        // Try fetching the exact 7-days-ago snapshot directly from DeepStateMap's history list
-        try {
-          const historyList = await fetchJSON(DEEPSTATE_DIRECT_LIST_URL, "DeepStateMap history index", forceRefresh);
-          if (Array.isArray(historyList) && historyList.length > 0) {
-            const refTime = updatedAt && !Number.isNaN(Date.parse(updatedAt))
-              ? Date.parse(updatedAt)
-              : Date.now();
-            const targetTime = refTime - LOOKBACK_DAYS * DAY_MS;
+      // 2. Load GitHub daily archive index (for 7-day baseline, and as fallback if direct API fails)
+      try {
+        const treeData = await fetchJSON(DEEPSTATE_GITHUB_TREE_URL, "DeepState GitHub tree");
+        if (treeData && Array.isArray(treeData.tree)) {
+          const geojsonFiles = treeData.tree
+            .filter((item) => item.type === "blob" && /^data\/deepstatemap_data_\d{8}\.geojson$/i.test(item.path))
+            .map((item) => {
+              const m = item.path.match(/(\d{4})(\d{2})(\d{2})/);
+              const isoDate = m ? `${m[1]}-${m[2]}-${m[3]}` : "";
+              return {
+                path: item.path,
+                isoDate,
+                timestamp: isoDate ? Date.parse(`${isoDate}T00:00:00Z`) : 0
+              };
+            })
+            .sort((a, b) => a.timestamp - b.timestamp);
 
-            let bestEntry = null;
+          if (geojsonFiles.length > 0) {
+            const newestEntry = geojsonFiles[geojsonFiles.length - 1];
+
+            if (!latestResult) {
+              const mirrorFC = await loadGeoJSON(
+                DEEPSTATE_GITHUB_RAW_BASE + newestEntry.path,
+                "DeepState GitHub snapshot"
+              );
+              latestResult = {
+                fc: mirrorFC,
+                sourceLabel: `cyterat/deepstate-map-data (${newestEntry.path.replace("data/", "")})`,
+                sourceHint: "github-occupied-mirror",
+                updatedAt: newestEntry.isoDate,
+                timestampMs: newestEntry.timestamp
+              };
+            }
+
+            // Pick the snapshot closest to 7 days before the latest snapshot
+            const refMs = latestResult.timestampMs || newestEntry.timestamp;
+            const targetMs = refMs - LOOKBACK_DAYS * DAY_MS;
+
+            let bestBaseline = null;
             let minDiff = Infinity;
-            for (const entry of historyList) {
-              const entryRawTime = entry.datetime || entry.createdAt || entry.updatedAt || entry.date;
-              const entryTs = typeof entryRawTime === "number" ? entryRawTime : Date.parse(entryRawTime);
-              if (Number.isNaN(entryTs) || entryTs >= refTime - 12 * 3600 * 1000) continue;
-              const diff = Math.abs(entryTs - targetTime);
+            for (const f of geojsonFiles) {
+              if (f.timestamp >= refMs - 12 * 3600 * 1000) continue;
+              const diff = Math.abs(f.timestamp - targetMs);
               if (diff < minDiff) {
                 minDiff = diff;
-                bestEntry = { id: entry.id, ts: entryTs, raw: entryRawTime };
+                bestBaseline = f;
               }
             }
 
-            if (bestEntry && bestEntry.id != null) {
-              const histPayload = await fetchJSON(
-                `${DEEPSTATE_DIRECT_LIST_URL}/${bestEntry.id}/geojson`,
-                "DeepStateMap 7d historical snapshot",
-                false
+            if (bestBaseline) {
+              const baselineFC = await loadGeoJSON(
+                DEEPSTATE_GITHUB_RAW_BASE + bestBaseline.path,
+                `DeepState 7d baseline (${bestBaseline.isoDate})`
               );
-              const { fc: histFc } = extractDeepStateFeatureCollection(histPayload);
               baselineResult = {
-                fc: histFc,
-                dateLabel: new Date(bestEntry.ts).toISOString().slice(0, 10),
-                sourceHint: "direct"
+                fc: baselineFC,
+                dateLabel: bestBaseline.isoDate,
+                sourceHint: "github-occupied-mirror"
               };
             }
           }
-        } catch (_histErr) {
-          // Will fall back to GitHub daily archive for the 7d baseline below
         }
-      } catch (directErr) {
-        console.warn("Direct DeepStateMap API unavailable (likely CORS), using GitHub daily archive:", directErr);
+      } catch (archiveErr) {
+        console.warn("GitHub archive fetch error:", archiveErr);
+        if (!latestResult) {
+          throw archiveErr;
+        }
       }
 
-      // 2. Load GitHub daily archive if either latest or 7d baseline still needs data
-      if (!latestResult || !baselineResult) {
-        const files = await getGithubArchiveFiles(forceRefresh);
-        if (files.length === 0) {
-          throw new Error("No DeepState GeoJSON snapshots found in GitHub archive");
-        }
-
-        const newestEntry = files[files.length - 1];
-
-        if (!latestResult) {
-          const mirrorFC = await loadGeoJSON(
-            DEEPSTATE_GITHUB_RAW_BASE + newestEntry.path,
-            "DeepState latest snapshot",
-            forceRefresh
-          );
-          latestResult = {
-            fc: mirrorFC,
-            sourceLabel: `cyterat/deepstate-map-data (${newestEntry.isoDate})`,
-            sourceHint: "github-occupied-mirror",
-            updatedAt: newestEntry.isoDate
-          };
-        }
-
-        if (!baselineResult) {
-          const refDateStr = latestResult.updatedAt
-            ? new Date(latestResult.updatedAt).toISOString().slice(0, 10)
-            : newestEntry.isoDate;
-          const refMidnightTs = Date.parse(`${refDateStr}T00:00:00Z`);
-          const targetMidnightTs = refMidnightTs - LOOKBACK_DAYS * DAY_MS;
-
-          let bestBaseline = null;
-          let minDiff = Infinity;
-          for (const f of files) {
-            if (f.timestamp >= refMidnightTs) continue;
-            const diff = Math.abs(f.timestamp - targetMidnightTs);
-            if (diff < minDiff) {
-              minDiff = diff;
-              bestBaseline = f;
-            }
-          }
-
-          if (bestBaseline) {
-            const baselineFC = await loadGeoJSON(
-              DEEPSTATE_GITHUB_RAW_BASE + bestBaseline.path,
-              `DeepState 7d baseline (${bestBaseline.isoDate})`,
-              false
-            );
-            baselineResult = {
-              fc: baselineFC,
-              dateLabel: bestBaseline.isoDate,
-              sourceHint: "github-occupied-mirror"
-            };
-          }
-        }
+      if (!latestResult) {
+        throw new Error("No DeepStateMap data available from live API or GitHub mirror.");
       }
 
       return { latest: latestResult, baseline: baselineResult };
     }
 
-    /**
-     * Extracts and cleans occupied polygons (including southern Kherson / Crimea),
-     * repairing self-intersections so boolean union/difference is exact.
-     */
     function extractCleanOccupiedPolygons(fc, sourceHint) {
       const polygons = [];
       for (const feat of fc.features) {
@@ -1169,7 +1131,6 @@
           const merged = turf.union(turf.featureCollection([acc, polys[i]]));
           if (merged) acc = merged;
         } catch (_e) {
-          // Retry after tiny 1-meter buffer to heal topology pinch points
           try {
             const healed = turf.buffer(polys[i], 0.001, { units: "kilometers" });
             const merged = turf.union(turf.featureCollection([acc, healed]));
@@ -1198,10 +1159,6 @@
       return { dist: bestDist, snapped: bestNearest };
     }
 
-    /**
-     * Finds the deepest penetration point ("spearhead") inside an advance polygon—
-     * i.e. the interior point with the maximum distance from the 7-day-old frontline.
-     */
     function findAdvanceSpearhead(piece, baselineBoundaryLines) {
       const candidates = [];
 
@@ -1242,9 +1199,6 @@
       return { spearheadPt: bestPoint, originPt: bestOrigin };
     }
 
-    /**
-     * Computes exact 7-day territorial advance polygons and directional spearhead arrows.
-     */
     function computeAdvanceSector(minuendUnion, subtrahendUnion, baselineBoundaryLines, side) {
       const advancePolys = [];
       const arrowPoints = [];
@@ -1267,10 +1221,8 @@
         if (!piece || !piece.geometry) continue;
         const areaSqKm = turf.area(piece) / 1_000_000;
 
-        // 1. Discard tiny noise (< 0.08 km²)
         if (areaSqKm < 0.08) continue;
 
-        // 2. Discard thin digitizing jitter ribbons (< 90m across) that survive along static lines
         try {
           const eroded = turf.buffer(piece, -0.045, { units: "kilometers" });
           if (!eroded || turf.area(eroded) <= 0) continue;
@@ -1282,8 +1234,6 @@
         };
         advancePolys.push(piece);
 
-        // Compute true spearhead direction: from closest point on the 7d-old frontline
-        // straight to the deepest point of penetration inside this advance polygon.
         try {
           const { spearheadPt, originPt } = findAdvanceSpearhead(piece, baselineBoundaryLines);
           if (!spearheadPt) continue;
@@ -1334,7 +1284,6 @@
           }
         } catch (_e) {}
 
-        // 7-day Russian advances = newly occupied areas (latest minus 7d baseline)
         const ruResult = computeAdvanceSector(
           latestUnion,
           baselineUnion,
@@ -1343,7 +1292,6 @@
         );
         ruPolys = ruResult.advancePolys;
 
-        // 7-day Ukrainian advances = liberated/recaptured areas (7d baseline minus latest)
         const uaResult = computeAdvanceSector(
           baselineUnion,
           latestUnion,
@@ -1571,12 +1519,12 @@
       }
     }
 
-    async function refreshDeepStateLayers(forceRefresh = false) {
+    async function refreshDeepStateLayers() {
       syncNowBtn.disabled = true;
       setStatus("Syncing DeepStateMap & computing 7-day advances...", "#2563eb");
 
       try {
-        const { latest, baseline } = await loadLatestAnd7DayBaseline(forceRefresh);
+        const { latest, baseline } = await loadLatestAnd7DayBaseline();
         addDeepStateFrontlines(latest.fc, latest.sourceHint);
         const advStats = renderAdvances(latest.fc, latest.sourceHint, baseline);
 
@@ -1584,7 +1532,7 @@
         moveLabelsAndArrowsToTop();
 
         const syncTimeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        const latestDateStr = latest.updatedAt ? `Latest: ${latest.updatedAt}` : "Latest snapshot";
+        const latestDateStr = latest.updatedAt ? `Snapshot: ${latest.updatedAt}` : "Latest snapshot";
         const baselineDateStr = baseline ? ` vs ${baseline.dateLabel}` : "";
 
         frontlineSourceNoteEl.innerHTML =
@@ -1593,16 +1541,16 @@
 
         setStatus(`DeepState synced at ${syncTimeStr} (7-day advances active).`, "#16a34a");
       } catch (err) {
-        console.warn("DeepStateMap sync error:", err);
-        frontlineSourceNoteEl.textContent = `DeepStateMap sync error: ${err.message}`;
-        setStatus("DeepState sync failed; check network/CORS.", "#d97706");
+        console.error("DeepStateMap sync error:", err);
+        frontlineSourceNoteEl.textContent = `DeepStateMap error: ${err.message}`;
+        setStatus(`DeepState sync error: ${err.message}`, "#d97706");
       } finally {
         syncNowBtn.disabled = false;
       }
     }
 
     syncNowBtn.addEventListener("click", () => {
-      refreshDeepStateLayers(true);
+      refreshDeepStateLayers();
     });
 
     map.on("load", async () => {
@@ -1632,10 +1580,10 @@
         enhanceTownRoadsAndBorders();
         moveLabelsAndArrowsToTop();
 
-        await refreshDeepStateLayers(true);
+        await refreshDeepStateLayers();
 
         setInterval(() => {
-          refreshDeepStateLayers(true);
+          refreshDeepStateLayers();
         }, AUTO_REFRESH_MS);
       } catch (countryErr) {
         console.error("Failed to initialize map layers:", countryErr);
