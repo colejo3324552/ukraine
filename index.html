@@ -102,7 +102,7 @@
       left: 14px;
       padding: 12px 14px;
       min-width: 285px;
-      max-width: 395px;
+      max-width: 400px;
       font-size: 12px;
       line-height: 1.35;
     }
@@ -177,7 +177,7 @@
       right: 54px;
       padding: 8px 12px;
       font-size: 12px;
-      max-width: 470px;
+      max-width: 480px;
     }
 
     #status-text {
@@ -278,7 +278,7 @@
     const DAY_MS = 24 * 60 * 60 * 1000;
     const AUTO_REFRESH_MS = 15 * 60 * 1000;
 
-    // Capture ALL territorial advances >= 0.05 km² with 0 m minimum mean width
+    // Preserved User Filter Settings
     const MIN_ADVANCE_AREA_KM2 = 0.05;
     const MIN_MEAN_WIDTH_KM = 0;
 
@@ -790,7 +790,7 @@
 
       if (ukraineParts.length > 0 && typeof turf !== "undefined") {
         try {
-          const merged = ukraineParts.length === 1 ? ukraineParts[0] : fastBatchUnion(ukraineParts);
+          const merged = ukraineParts.length === 1 ? ukraineParts[0] : safeUnionArray(ukraineParts)[0];
           if (merged) {
             ukraineBoundaryFeature = turf.simplify(merged, { tolerance: 0.002, highQuality: false });
             // 5 km outward buffer prevents coarse Natural Earth border vertices from shaving area off border-sector advances
@@ -1007,7 +1007,9 @@
         .map(normalizeStr)
         .join(" ");
 
-      const fillRaw = normalizeStr(props.fill || props["marker-color"] || props.color || props.stroke || "");
+      const fillRaw = normalizeStr(
+        props.fill || props.fillColor || props["marker-color"] || props.color || props.stroke || ""
+      );
       const rgb = parseColorRgb(fillRaw);
 
       // 1. Exclude DeepState tactical attack-arrow polygons
@@ -1321,8 +1323,34 @@
       };
     }
 
-    function bboxesOverlap(a, b) {
-      return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+    function bboxesOverlap(a, b, pad = 0) {
+      return (
+        a[0] - pad <= b[2] + pad &&
+        a[2] + pad >= b[0] - pad &&
+        a[1] - pad <= b[3] + pad &&
+        a[3] + pad >= b[1] - pad
+      );
+    }
+
+    /**
+     * Normalizes precision and repairs self-intersecting rings without throwing.
+     */
+    function sanitizePolygon(feat) {
+      if (!feat || !feat.geometry) return null;
+      try {
+        const trunc = turf.truncate(feat, { precision: 6, coordinates: 2, mutate: false });
+        return turf.cleanCoords(trunc);
+      } catch (_e) {
+        return feat;
+      }
+    }
+
+    function repairZeroBuffer(feat) {
+      try {
+        const buffered = turf.buffer(feat, 0, { units: "kilometers" });
+        if (buffered && buffered.geometry) return buffered;
+      } catch (_e) {}
+      return feat;
     }
 
     function extractOccupiedPolygons(fc, sourceHint) {
@@ -1341,7 +1369,7 @@
         if (!bboxesOverlap(bbox, FRONTLINE_DIFF_BBOX)) continue;
 
         try {
-          const cleaned = turf.cleanCoords(feat);
+          const cleaned = sanitizePolygon(feat);
           const flat = turf.flatten(cleaned);
           for (const poly of flat.features) {
             if (!poly.geometry || !poly.geometry.coordinates || poly.geometry.coordinates.length === 0) continue;
@@ -1349,7 +1377,7 @@
             if (!bboxesOverlap(pBbox, FRONTLINE_DIFF_BBOX)) continue;
             // Skip static Crimea peninsula polygon
             if (pBbox[3] < 46.15 && pBbox[2] < 36.7 && pBbox[0] > 32.0) continue;
-            if (turf.area(poly) < 1_000) continue;
+            if (turf.area(poly) < 500) continue;
             polygons.push({ poly, bbox: pBbox });
           }
         } catch (_e) {}
@@ -1357,38 +1385,101 @@
       return polygons;
     }
 
-    function fastBatchUnion(polys) {
-      if (!polys || polys.length === 0) return null;
-      const rawList = polys.map((p) => (p.poly ? p.poly : p));
-      if (rawList.length === 1) return rawList[0];
+    /**
+     * Safely unions a small local list of polygons. If any polygon triggers a
+     * topology error, repairs with buffer(0) or keeps non-mergeable pieces intact
+     * so downstream polygons are NEVER dropped.
+     */
+    function safeUnionArray(polys) {
+      const rawList = polys.map((p) => sanitizePolygon(p.poly ? p.poly : p)).filter(Boolean);
+      if (rawList.length <= 1) return rawList;
 
       try {
-        return turf.union(turf.featureCollection(rawList));
-      } catch (_batchErr) {
-        let acc = rawList[0];
-        for (let i = 1; i < rawList.length; i++) {
+        const batch = turf.union(turf.featureCollection(rawList));
+        if (batch) return turf.flatten(batch).features;
+      } catch (_batchErr) {}
+
+      let mergedList = [rawList[0]];
+      for (let i = 1; i < rawList.length; i++) {
+        let candidate = rawList[i];
+        let didMerge = false;
+
+        for (let j = 0; j < mergedList.length; j++) {
           try {
-            const merged = turf.union(turf.featureCollection([acc, rawList[i]]));
-            if (merged) acc = merged;
-          } catch (_e) {}
+            const res = turf.union(turf.featureCollection([mergedList[j], candidate]));
+            if (res) {
+              mergedList[j] = res;
+              didMerge = true;
+              break;
+            }
+          } catch (_e1) {
+            try {
+              const resRepaired = turf.union(
+                turf.featureCollection([repairZeroBuffer(mergedList[j]), repairZeroBuffer(candidate)])
+              );
+              if (resRepaired) {
+                mergedList[j] = resRepaired;
+                didMerge = true;
+                break;
+              }
+            } catch (_e2) {}
+          }
         }
-        return acc;
+
+        if (!didMerge) {
+          mergedList.push(candidate);
+        }
       }
+
+      const flattened = [];
+      for (const item of mergedList) {
+        try {
+          flattened.push(...turf.flatten(item).features);
+        } catch (_e) {
+          flattened.push(item);
+        }
+      }
+      return flattened;
     }
 
     /**
-     * Dissolves touching/adjacent diff fragments (such as an advance split across
-     * a 0.5° tile border) back into continuous polygons before checking >= 0.05 km².
+     * Connected-component clustering by bounding-box overlap (~50 m tolerance):
+     * Joins advances split across 0.5° tile seams without ever running a global
+     * union across hundreds of distant polygons across Ukraine.
      */
-    function dissolveDiffPieces(pieces) {
-      if (!pieces || pieces.length <= 1) return pieces || [];
-      try {
-        const merged = fastBatchUnion(pieces);
-        if (merged) {
-          return turf.flatten(merged).features;
+    function clusterUnion(pieces) {
+      if (!pieces || pieces.length === 0) return [];
+      const items = pieces
+        .map((p) => sanitizePolygon(p.poly ? p.poly : p))
+        .filter((p) => p && p.geometry && p.geometry.coordinates && p.geometry.coordinates.length > 0)
+        .map((poly) => ({ poly, bbox: turf.bbox(poly), visited: false }));
+
+      const output = [];
+      const PAD_DEG = 0.0006;
+
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].visited) continue;
+        items[i].visited = true;
+
+        const cluster = [items[i].poly];
+        const queue = [items[i]];
+
+        while (queue.length > 0) {
+          const curr = queue.shift();
+          for (let j = 0; j < items.length; j++) {
+            if (items[j].visited) continue;
+            if (bboxesOverlap(curr.bbox, items[j].bbox, PAD_DEG)) {
+              items[j].visited = true;
+              cluster.push(items[j].poly);
+              queue.push(items[j]);
+            }
+          }
         }
-      } catch (_e) {}
-      return pieces;
+
+        output.push(...safeUnionArray(cluster));
+      }
+
+      return output;
     }
 
     function getCleanTileParts(indexedPolys, tileBbox) {
@@ -1401,19 +1492,36 @@
           const flat = turf.flatten(clipped);
           for (const f of flat.features) {
             if (!f.geometry || !f.geometry.coordinates || f.geometry.coordinates.length === 0) continue;
-            if (turf.area(f) < 500) continue;
+            const cleanF = sanitizePolygon(f);
+            if (!cleanF || turf.area(cleanF) < 250) continue;
             try {
-              const unkinked = turf.unkinkPolygon(f);
+              const unkinked = turf.unkinkPolygon(cleanF);
               for (const u of unkinked.features) {
-                if (turf.area(u) >= 500) parts.push(u);
+                if (turf.area(u) >= 250) parts.push(u);
               }
             } catch (_uErr) {
-              parts.push(f);
+              parts.push(repairZeroBuffer(cleanF));
             }
           }
         } catch (_cErr) {}
       }
       return parts;
+    }
+
+    function subtractPolygonSafe(mPoly, sPoly) {
+      try {
+        const res = turf.difference(turf.featureCollection([mPoly, sPoly]));
+        return res ? turf.flatten(res).features : [];
+      } catch (_e1) {
+        try {
+          const resRepaired = turf.difference(
+            turf.featureCollection([repairZeroBuffer(mPoly), repairZeroBuffer(sPoly)])
+          );
+          return resRepaired ? turf.flatten(resRepaired).features : [];
+        } catch (_e2) {
+          return [mPoly];
+        }
+      }
     }
 
     function tiledPolygonDiff(minuendIndexed, subtrahendIndexed) {
@@ -1437,16 +1545,14 @@
 
           let tileDiffs = minParts;
           for (const sPoly of subParts) {
+            const sBbox = turf.bbox(sPoly);
             const nextDiffs = [];
             for (const mPoly of tileDiffs) {
-              try {
-                const res = turf.difference(turf.featureCollection([mPoly, sPoly]));
-                if (res) {
-                  nextDiffs.push(...turf.flatten(res).features);
-                }
-              } catch (_e) {
+              if (!bboxesOverlap(turf.bbox(mPoly), sBbox, 0.0001)) {
                 nextDiffs.push(mPoly);
+                continue;
               }
+              nextDiffs.push(...subtractPolygonSafe(mPoly, sPoly));
             }
             tileDiffs = nextDiffs;
             if (tileDiffs.length === 0) break;
@@ -1456,8 +1562,8 @@
         }
       }
 
-      // Reassemble any advances that straddled a 0.5° tile boundary
-      return dissolveDiffPieces(rawTileResults);
+      // Reassemble any advances that straddled a 0.5° tile boundary without global union failures
+      return clusterUnion(rawTileResults);
     }
 
     function clipFeatureToUkraine(feat, useBufferedBorder = false) {
@@ -1495,10 +1601,10 @@
     }
 
     function filterAndCleanMajorAdvances(rawPieces) {
-      const dissolved = dissolveDiffPieces(rawPieces);
+      const merged = clusterUnion(rawPieces);
       const cleaned = [];
 
-      for (const raw of dissolved) {
+      for (const raw of merged) {
         if (!raw || !raw.geometry) continue;
 
         const inUkraineParts = clipFeatureToUkraine(raw, true);
@@ -1796,7 +1902,7 @@
             source: "recent-advances-ru",
             paint: {
               "line-color": COLORS.ruAdvanceLine,
-              "line-width": 2.0,
+              "line-width": 2.2,
               "line-opacity": 0.98
             }
           },
@@ -1824,7 +1930,7 @@
             source: "recent-advances-ua",
             paint: {
               "line-color": COLORS.uaAdvanceLine,
-              "line-width": 2.0,
+              "line-width": 2.2,
               "line-opacity": 0.98
             }
           },
@@ -1837,7 +1943,7 @@
           id: "recent-advances-arrows",
           type: "symbol",
           source: "recent-advances-arrows",
-          minzoom: 5.0,
+          minzoom: 4.0,
           layout: {
             "icon-image": ["get", "icon"],
             "icon-rotate": ["get", "bearing"],
@@ -1848,10 +1954,10 @@
               "interpolate",
               ["linear"],
               ["zoom"],
-              5.5, 0.36,
-              8, 0.52,
-              10, 0.70,
-              13, 0.88
+              5, 0.30,
+              7, 0.44,
+              9, 0.62,
+              12, 0.85
             ]
           },
           paint: {
