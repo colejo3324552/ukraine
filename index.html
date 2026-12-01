@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ukraine & Surrounding Region — Multi-Source Frontline & 7-Day Advances Map</title>
+  <title>Ukraine & Surrounding Region — Multi-Source Frontline & Major 7-Day Advances Map</title>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <style>
     * {
@@ -196,13 +196,13 @@
   </style>
 </head>
 <body>
-  <div id="map" aria-label="Interactive political, road, frontline, and multi-source 7-day advances map of Ukraine"></div>
+  <div id="map" aria-label="Interactive political, road, frontline, and major 7-day advances map of Ukraine"></div>
 
   <div id="title-box" class="hud-panel">
     <h1>Ukraine & Surrounding Region</h1>
-    <p>Primary DeepStateMap frontline tracking corroborated with ISW daily control data for 7-day territorial advances.</p>
+    <p>Primary DeepStateMap frontline tracking corroborated with ISW daily control data for major 7-day advances (≥ 1.5 km²).</p>
     <div class="controls-row">
-      <span class="fixed-window-badge">Window: Last 7 Days (Locked)</span>
+      <span class="fixed-window-badge">Window: Last 7 Days (≥ 1.5 km²)</span>
       <button type="button" class="sync-btn" id="sync-now-btn" title="Fetch latest DeepStateMap & ISW data">Sync Now</button>
     </div>
   </div>
@@ -226,11 +226,11 @@
     </div>
     <div class="legend-row">
       <span class="arrow-badge" style="background: #7f1d1d;">➔</span>
-      <span><strong>7-day Russian advance</strong> (confirmed)</span>
+      <span><strong>7-day Russian advance</strong> (≥ 1.5 km²)</span>
     </div>
     <div class="legend-row">
       <span class="arrow-badge" style="background: #1e3a8a;">➔</span>
-      <span><strong>7-day Ukrainian advance</strong> (DeepState + ISW)</span>
+      <span><strong>7-day Ukrainian advance</strong> (≥ 1.5 km²)</span>
     </div>
     <div class="legend-row">
       <span class="swatch" style="background: rgba(107, 114, 128, 0.40);"></span>
@@ -277,7 +277,11 @@
     const DAY_MS = 24 * 60 * 60 * 1000;
     const AUTO_REFRESH_MS = 15 * 60 * 1000;
 
-    // Active combat zone bounding box [minLon, minLat, maxLon, maxLat] covering Kharkiv, Donbas, Zaporizhzhia (Orikhiv/Huliaipole), and Kherson
+    // Only show major territorial advances >= 1.5 km² and strip thin boundary slivers (< 300 m wide)
+    const MIN_ADVANCE_AREA_KM2 = 1.5;
+    const SLIVER_EROSION_KM = 0.15;
+
+    // Active combat zone bounding box [minLon, minLat, maxLon, maxLat]
     const FRONTLINE_DIFF_BBOX = [31.5, 46.15, 40.6, 51.8];
 
     const COLORS = {
@@ -302,7 +306,6 @@
       advanceOpacity: 0.84
     };
 
-    // Stores Ukraine's sovereign boundary polygon to clip out DeepState polygons/arrows inside Russia
     let ukraineBoundaryFeature = null;
 
     const statusMessageEl = document.getElementById("status-message");
@@ -1046,13 +1049,17 @@
         fillHex === "#8b0000" ||
         fillHex === "#990000" ||
         fillHex === "#b71c1c" ||
-        sourceHint === "github-occupied-mirror" ||
-        sourceHint === "isw-fused-mirror"
+        sourceHint === "github-occupied-mirror"
       ) {
         return "occupied";
       }
 
-      return "occupied";
+      // Only treat remaining polygons in direct DeepState API as occupied if they have a reddish fill
+      if (sourceHint === "direct" && /^#[89a-f][0-9a-f][0-4][0-9a-f][0-4][0-9a-f]$/i.test(fillHex)) {
+        return "occupied";
+      }
+
+      return "ignore";
     }
 
     async function tryFetchRawMirrorSnapshotByDay(targetMs) {
@@ -1076,10 +1083,6 @@
       return null;
     }
 
-    /**
-     * Fetches the exact 7-day-ago snapshot directly from DeepStateMap's /api/history index first,
-     * falling back to raw GitHub daily mirrors if needed.
-     */
     async function loadDeepState7DayBaseline(refMs) {
       const targetMs = refMs - LOOKBACK_DAYS * DAY_MS;
 
@@ -1113,9 +1116,7 @@
             };
           }
         }
-      } catch (_histErr) {
-        // Fallback to raw GitHub daily mirrors
-      }
+      } catch (_histErr) {}
 
       const dayOffsets = [7, 8, 6, 9, 10, 5, 11];
       for (const offset of dayOffsets) {
@@ -1127,8 +1128,8 @@
     }
 
     /**
-     * Loads the secondary DeepState + ISW (Institute for the Study of War) daily GeoJSON feed
-     * to corroborate advances and catch Ukrainian gains delayed by DeepState OPSEC.
+     * Loads the secondary DeepState + ISW daily GeoJSON feed AND its matching 7-day-old
+     * frame from the same feed so any ISW comparison is strictly same-source (ISW vs ISW).
      */
     async function loadSecondaryIswFusedData() {
       try {
@@ -1139,7 +1140,6 @@
         try {
           const currentFrames = await fetchJSON(ISW_FUSED_CURRENT_URL, "ISW+DeepState historical frames");
           if (Array.isArray(currentFrames) && currentFrames.length > 1) {
-            // Find frame closest to 7 days prior to the newest frame
             const parsedFrames = currentFrames
               .map((fr) => ({
                 date: fr.date || fr.datetime || "",
@@ -1185,7 +1185,6 @@
     async function loadAllFrontlineSources() {
       let latestResult = null;
 
-      // 1. Primary: DeepStateMap Live (/api/history/last)
       try {
         const directPayload = await fetchJSON(DEEPSTATE_DIRECT_URL, "DeepStateMap direct API");
         const { fc, updatedAt } = extractDeepStateFeatureCollection(directPayload);
@@ -1224,7 +1223,6 @@
 
       const refMs = latestResult.timestampMs || nowMs;
 
-      // Fetch DeepState 7d baseline + Secondary ISW-fused GeoJSON in parallel
       const [dsBaseline, iswSecondary] = await Promise.all([
         loadDeepState7DayBaseline(refMs),
         loadSecondaryIswFusedData()
@@ -1268,12 +1266,12 @@
             try {
               const unkinked = turf.unkinkPolygon(poly);
               for (const simplePoly of unkinked.features) {
-                if (turf.area(simplePoly) > 500) {
+                if (turf.area(simplePoly) > 1000) {
                   polygons.push(simplePoly);
                 }
               }
             } catch (_unkinkErr) {
-              if (turf.area(poly) > 500) {
+              if (turf.area(poly) > 1000) {
                 polygons.push(poly);
               }
             }
@@ -1327,6 +1325,63 @@
       }
     }
 
+    /**
+     * Removes long, thin frontline boundary slivers (< ~300 m wide) via morphological
+     * opening (erode inward by SLIVER_EROSION_KM, dilate back, then intersect with the
+     * original advance polygon) so only genuine, cohesive territorial advances >= 1.5 km² remain.
+     */
+    function filterAndCleanMajorAdvances(rawPieces) {
+      const cleaned = [];
+      for (const raw of rawPieces) {
+        if (!raw || !raw.geometry) continue;
+
+        // Clip inside Ukraine's sovereign borders first
+        const inUkraineParts = clipFeatureToUkraine(raw);
+        for (const piece of inUkraineParts) {
+          const rawAreaKm2 = turf.area(piece) / 1_000_000;
+          if (rawAreaKm2 < MIN_ADVANCE_AREA_KM2) continue;
+
+          try {
+            const eroded = turf.buffer(piece, -SLIVER_EROSION_KM, { units: "kilometers" });
+            if (!eroded || !eroded.geometry) continue;
+            const coreAreaKm2 = turf.area(eroded) / 1_000_000;
+            // Must have a real solid core wider than 300 m (at least 0.25 km² core)
+            if (coreAreaKm2 < 0.25) continue;
+
+            // Re-expand to restore exact perimeter and intersect with original diff piece
+            const reopened = turf.buffer(eroded, SLIVER_EROSION_KM * 1.15, { units: "kilometers" });
+            const trueShape = reopened
+              ? turf.intersect(turf.featureCollection([piece, reopened]))
+              : piece;
+
+            const finalParts = trueShape ? turf.flatten(trueShape).features : [piece];
+            for (const fp of finalParts) {
+              const finalAreaKm2 = turf.area(fp) / 1_000_000;
+              if (finalAreaKm2 >= MIN_ADVANCE_AREA_KM2) {
+                fp.properties = {
+                  ...(piece.properties || {}),
+                  areaSqKm: Number(finalAreaKm2.toFixed(2))
+                };
+                cleaned.push(fp);
+              }
+            }
+          } catch (_bufErr) {
+            // Fallback compactness check if buffer fails on complex ring
+            const perimKm = turf.length(turf.polygonToLine(piece), { units: "kilometers" });
+            const compactness = perimKm > 0 ? (4 * Math.PI * rawAreaKm2) / (perimKm * perimKm) : 0;
+            if (compactness >= 0.08 && rawAreaKm2 >= MIN_ADVANCE_AREA_KM2) {
+              piece.properties = {
+                ...(piece.properties || {}),
+                areaSqKm: Number(rawAreaKm2.toFixed(2))
+              };
+              cleaned.push(piece);
+            }
+          }
+        }
+      }
+      return cleaned;
+    }
+
     function buildIndexedBoundaryLines(unionGeom) {
       if (!unionGeom) return [];
       const indexed = [];
@@ -1377,7 +1432,7 @@
       try {
         const bbox = turf.bbox(piece);
         const widthKm = turf.distance([bbox[0], bbox[1]], [bbox[2], bbox[1]], { units: "kilometers" });
-        const cellSideKm = Math.max(0.15, Math.min(1.5, widthKm / 6));
+        const cellSideKm = Math.max(0.2, Math.min(1.5, widthKm / 6));
         const grid = turf.pointGrid(bbox, cellSideKm, { units: "kilometers", mask: piece });
         for (let i = 0; i < grid.features.length && i < 40; i++) {
           candidates.push(grid.features[i]);
@@ -1426,15 +1481,13 @@
     }
 
     /**
-     * Computes 7-day advances primarily from DeepStateMap, then corroborates against
-     * the secondary ISW+DeepState daily feed and supplements recent Ukrainian gains
-     * (e.g. near Orikhiv) where DeepState holds back updates for operational security.
+     * Computes major (>= 1.5 km²) 7-day advances using strictly same-source boolean diffs
+     * (DeepState Latest vs DeepState 7d, plus ISW Latest vs ISW 7d for OPSEC-delayed gains).
      */
     async function renderAdvancesAsync(latestFc, latestHint, baselineObj, secondaryObj) {
       let ruPolys = [];
       let uaPolys = [];
       let allArrows = [];
-      let iswSupplementedCount = 0;
 
       if (typeof turf !== "undefined") {
         await yieldToBrowser();
@@ -1460,15 +1513,12 @@
         await yieldToBrowser();
         const indexedBaselineLines = buildIndexedBoundaryLines(baselineDsUnion || baselineIswUnion);
 
-        // --- 1. RUSSIAN 7-DAY ADVANCES (Primary DeepState + ISW Corroboration) ---
+        // --- 1. RUSSIAN 7-DAY ADVANCES (Same-source: DeepState Latest - DeepState 7d) ---
         if (latestDsUnion && baselineDsUnion) {
           const rawRuPieces = safeDiffPolygons(latestDsPolys, latestDsUnion, baselineDsUnion);
-          for (const piece of rawRuPieces) {
-            if (!piece || !piece.geometry) continue;
-            const areaSqKm = turf.area(piece) / 1_000_000;
-            if (areaSqKm < 0.04) continue;
+          const cleanRuPieces = filterAndCleanMajorAdvances(rawRuPieces);
 
-            // Check whether ISW+DeepState secondary feed also shows Russian control at this advance
+          for (const piece of cleanRuPieces) {
             let verification = "DeepStateMap (Primary)";
             if (latestIswUnion) {
               try {
@@ -1482,85 +1532,67 @@
             piece.properties = {
               side: "ru",
               title: "7-Day Russian Advance",
-              areaSqKm: Number(areaSqKm.toFixed(2)),
+              areaSqKm: piece.properties.areaSqKm,
               verification
             };
             ruPolys.push(piece);
           }
         }
 
-        // --- 2. UKRAINIAN 7-DAY ADVANCES (Primary DeepState + ISW OPSEC-Lag Supplement) ---
-        const uaCandidatePieces = [];
-
-        // A) Direct 7-day Ukrainian advances already published on DeepStateMap
+        // --- 2. UKRAINIAN 7-DAY ADVANCES (Same-source: DeepState 7d - DeepState Latest) ---
         if (baselineDsUnion && latestDsUnion) {
-          const dsUaPieces = safeDiffPolygons(baselineDsPolys, baselineDsUnion, latestDsUnion);
-          for (const p of dsUaPieces) {
-            if (!p || !p.geometry) continue;
+          const rawUaPieces = safeDiffPolygons(baselineDsPolys, baselineDsUnion, latestDsUnion);
+          const cleanUaPieces = filterAndCleanMajorAdvances(rawUaPieces);
+
+          for (const piece of cleanUaPieces) {
             let verification = "DeepStateMap (Primary)";
             if (latestIswUnion) {
               try {
-                const pt = turf.pointOnFeature(p);
+                const pt = turf.pointOnFeature(piece);
                 if (!turf.booleanPointInPolygon(pt, latestIswUnion)) {
                   verification = "Confirmed: DeepStateMap + ISW";
                 }
               } catch (_e) {}
             }
-            p.properties = { ...(p.properties || {}), __verification: verification };
-            uaCandidatePieces.push(p);
+
+            piece.properties = {
+              side: "ua",
+              title: "7-Day Ukrainian Advance",
+              areaSqKm: piece.properties.areaSqKm,
+              verification
+            };
+            uaPolys.push(piece);
           }
         }
 
-        // B) Supplement recent Ukrainian gains (like Orikhiv) where DeepState's 7d baseline
-        // was Russian-occupied, DeepState delayed full update for OPSEC, and ISW's latest
-        // control layer confirms Russia no longer holds that ground.
-        if (baselineDsUnion && latestIswUnion) {
-          const iswSupplementPieces = safeDiffPolygons(baselineDsPolys, baselineDsUnion, latestIswUnion);
-          for (const supPiece of iswSupplementPieces) {
-            if (!supPiece || !supPiece.geometry) continue;
-            // Subtract any portion already counted in DeepState's direct diff so we never double-count
-            let netPieces = [supPiece];
-            if (uaCandidatePieces.length > 0) {
-              const alreadyCountedUnion = fastBatchUnion(uaCandidatePieces);
-              if (alreadyCountedUnion) {
-                netPieces = safeDiffPolygons([supPiece], supPiece, alreadyCountedUnion);
-              }
+        // --- 3. SECONDARY SAME-SOURCE ISW 7-DAY DIFF (ISW 7d - ISW Latest) ---
+        // Adds any major (>= 1.5 km²) Ukrainian advances confirmed by ISW's own 7-day timeline
+        // that DeepState has not yet published due to OPSEC delay.
+        if (baselineIswUnion && latestIswUnion) {
+          const rawIswUaPieces = safeDiffPolygons(baselineIswPolys, baselineIswUnion, latestIswUnion);
+          const cleanIswUaPieces = filterAndCleanMajorAdvances(rawIswUaPieces);
+          const existingUaUnion = uaPolys.length > 0 ? fastBatchUnion(uaPolys) : null;
+
+          for (const piece of cleanIswUaPieces) {
+            let netPieces = [piece];
+            if (existingUaUnion) {
+              const nonOverlapping = safeDiffPolygons([piece], piece, existingUaUnion);
+              netPieces = filterAndCleanMajorAdvances(nonOverlapping);
             }
+
             for (const np of netPieces) {
-              if (!np || !np.geometry) continue;
               np.properties = {
-                ...(np.properties || {}),
-                __verification: "ISW Geolocated (DeepState OPSEC Lag)"
+                side: "ua",
+                title: "7-Day Ukrainian Advance",
+                areaSqKm: np.properties.areaSqKm,
+                verification: "Confirmed: ISW 7-Day Frontline Feed"
               };
-              uaCandidatePieces.push(np);
-              iswSupplementedCount++;
+              uaPolys.push(np);
             }
           }
-        } else if (baselineIswUnion && latestIswUnion) {
-          // Fallback if DeepState 7d archive was unavailable: use ISW 7d diff
-          const iswOnlyPieces = safeDiffPolygons(baselineIswPolys, baselineIswUnion, latestIswUnion);
-          for (const p of iswOnlyPieces) {
-            if (!p || !p.geometry) continue;
-            p.properties = { ...(p.properties || {}), __verification: "ISW + DeepState Feed" };
-            uaCandidatePieces.push(p);
-          }
         }
 
-        for (const piece of uaCandidatePieces) {
-          if (!piece || !piece.geometry) continue;
-          const areaSqKm = turf.area(piece) / 1_000_000;
-          if (areaSqKm < 0.03) continue;
-
-          piece.properties = {
-            side: "ua",
-            title: "7-Day Ukrainian Advance",
-            areaSqKm: Number(areaSqKm.toFixed(2)),
-            verification: piece.properties?.__verification || "DeepStateMap + ISW"
-          };
-          uaPolys.push(piece);
-        }
-
-        // --- 3. GENERATE DIRECTIONAL ARROWS FOR BOTH SIDES ---
+        // --- 4. GENERATE DIRECTIONAL ARROWS FOR MAJOR SECTORS ---
         for (const piece of [...ruPolys, ...uaPolys]) {
           try {
             const side = piece.properties.side;
@@ -1572,7 +1604,7 @@
             let bearing = side === "ru" ? 270 : 90;
             let anchorPt = spearheadPt;
 
-            if (originPt && turf.distance(originPt, spearheadPt, { units: "kilometers" }) > 0.02) {
+            if (originPt && turf.distance(originPt, spearheadPt, { units: "kilometers" }) > 0.05) {
               bearing = turf.bearing(originPt, spearheadPt);
               const mid = turf.midpoint(originPt, spearheadPt);
               if (turf.booleanPointInPolygon(mid, piece)) {
@@ -1673,7 +1705,7 @@
           id: "recent-advances-arrows",
           type: "symbol",
           source: "recent-advances-arrows",
-          minzoom: 6,
+          minzoom: 5.5,
           layout: {
             "icon-image": ["get", "icon"],
             "icon-rotate": ["get", "bearing"],
@@ -1684,10 +1716,10 @@
               "interpolate",
               ["linear"],
               ["zoom"],
-              6, 0.34,
-              8, 0.50,
-              10, 0.68,
-              13, 0.85
+              6, 0.38,
+              8, 0.55,
+              10, 0.72,
+              13, 0.88
             ]
           },
           paint: {
@@ -1700,13 +1732,12 @@
       const uaTotalKm2 = uaPolys.reduce((sum, f) => sum + (f.properties?.areaSqKm || 0), 0);
 
       return {
-        hasBaseline: Boolean((baselineObj && baselineObj.fc) || (secondaryObj && secondaryObj.latestFc)),
+        hasBaseline: Boolean((baselineObj && baselineObj.fc) || (secondaryObj && secondaryObj.baselineFc)),
         hasIswSecondary: Boolean(secondaryObj && secondaryObj.latestFc),
-        iswSupplementedCount,
         ruPockets: ruPolys.length,
         uaPockets: uaPolys.length,
-        ruTotalKm2: ruTotalKm2.toFixed(2),
-        uaTotalKm2: uaTotalKm2.toFixed(2)
+        ruTotalKm2: ruTotalKm2.toFixed(1),
+        uaTotalKm2: uaTotalKm2.toFixed(1)
       };
     }
 
@@ -1720,10 +1751,8 @@
         if (geomType !== "Polygon" && geomType !== "MultiPolygon") continue;
 
         const category = classifyDeepStateFeature(feat.properties || {}, sourceHint);
-        if (category === "liberated") continue;
+        if (category === "liberated" || category === "ignore") continue;
 
-        // Clip DeepState's occupied & contested polygons (and its polygon-shaped arrows)
-        // strictly to Ukraine's borders so they don't stack extra red on top of Russia.
         const clippedParts = clipFeatureToUkraine(feat);
         for (const part of clippedParts) {
           if (category === "contested") {
@@ -1856,7 +1885,7 @@
 
     async function refreshDeepStateLayers() {
       syncNowBtn.disabled = true;
-      setStatus("Syncing DeepStateMap & corroborating with ISW feed...", "#2563eb");
+      setStatus("Syncing DeepStateMap & corroborating major 7-day advances...", "#2563eb");
 
       try {
         const { latest, baseline, secondary } = await loadAllFrontlineSources();
@@ -1869,15 +1898,15 @@
         const syncTimeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         const latestDateStr = latest.updatedAt ? latest.updatedAt : "Latest";
         const baselineDateStr = baseline ? ` vs ${baseline.dateLabel}` : "";
-        const secondaryBadge = advStats.hasIswSecondary ? " + ISW Corroboration" : "";
+        const secondaryBadge = advStats.hasIswSecondary ? " + ISW" : "";
 
         frontlineSourceNoteEl.innerHTML =
           `<strong>Primary:</strong> ${latest.sourceLabel} (${latestDateStr}${baselineDateStr})${secondaryBadge}<br/>` +
-          `<strong>7-Day Advances:</strong> RU +${advStats.ruTotalKm2} km² (${advStats.ruPockets} sectors) · UA +${advStats.uaTotalKm2} km² (${advStats.uaPockets} sectors)`;
+          `<strong>Major 7d Advances (≥1.5 km²):</strong> RU +${advStats.ruTotalKm2} km² (${advStats.ruPockets}) · UA +${advStats.uaTotalKm2} km² (${advStats.uaPockets})`;
 
         if (advStats.hasBaseline) {
           setStatus(
-            `Synced at ${syncTimeStr} (DeepState${advStats.hasIswSecondary ? " + ISW" : ""} 7-day advances active).`,
+            `Synced at ${syncTimeStr} (major 7-day advances \u2265 1.5 km\u00B2 active).`,
             "#16a34a"
           );
         } else {
