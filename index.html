@@ -36,7 +36,7 @@
       top: 14px;
       left: 14px;
       padding: 12px 14px;
-      max-width: 365px;
+      max-width: 375px;
     }
 
     #title-box h1 {
@@ -102,7 +102,7 @@
       left: 14px;
       padding: 12px 14px;
       min-width: 285px;
-      max-width: 385px;
+      max-width: 395px;
       font-size: 12px;
       line-height: 1.35;
     }
@@ -177,7 +177,7 @@
       right: 54px;
       padding: 8px 12px;
       font-size: 12px;
-      max-width: 460px;
+      max-width: 470px;
     }
 
     #status-text {
@@ -200,9 +200,9 @@
 
   <div id="title-box" class="hud-panel">
     <h1>Ukraine & Surrounding Region</h1>
-    <p>Primary DeepStateMap frontline tracking corroborated with ISW daily control data for all 7-day advances (≥ 1 km²).</p>
+    <p>Primary DeepStateMap frontline tracking corroborated with ISW daily control data for all 7-day advances (≥ 0.05 km²).</p>
     <div class="controls-row">
-      <span class="fixed-window-badge">Window: Last 7 Days (≥ 1 km²)</span>
+      <span class="fixed-window-badge">Window: Last 7 Days (≥ 0.05 km²)</span>
       <button type="button" class="sync-btn" id="sync-now-btn" title="Fetch latest DeepStateMap & ISW data">Sync Now</button>
     </div>
   </div>
@@ -226,11 +226,11 @@
     </div>
     <div class="legend-row">
       <span class="arrow-badge" style="background: #7f1d1d;">➔</span>
-      <span><strong>7-day Russian advance</strong> (≥ 1 km²)</span>
+      <span><strong>7-day Russian advance</strong> (≥ 0.05 km²)</span>
     </div>
     <div class="legend-row">
       <span class="arrow-badge" style="background: #1e3a8a;">➔</span>
-      <span><strong>7-day Ukrainian advance</strong> (≥ 1 km²)</span>
+      <span><strong>7-day Ukrainian advance</strong> (≥ 0.05 km²)</span>
     </div>
     <div class="legend-row">
       <span class="swatch" style="background: rgba(107, 114, 128, 0.40);"></span>
@@ -278,9 +278,9 @@
     const DAY_MS = 24 * 60 * 60 * 1000;
     const AUTO_REFRESH_MS = 15 * 60 * 1000;
 
-    // Capture ALL territorial advances >= 1.0 km², rejecting only stationary line-jitter slivers (< 10 m mean width)
-    const MIN_ADVANCE_AREA_KM2 = 1.0;
-    const MIN_MEAN_WIDTH_KM = 0.01;
+    // Capture ALL territorial advances >= 0.05 km² with 0 m minimum mean width
+    const MIN_ADVANCE_AREA_KM2 = 0.05;
+    const MIN_MEAN_WIDTH_KM = 0;
 
     // Full active combat zone bounding box [minLon, minLat, maxLon, maxLat]
     const FRONTLINE_DIFF_BBOX = [30.0, 45.8, 41.0, 52.5];
@@ -1378,7 +1378,7 @@
 
     /**
      * Dissolves touching/adjacent diff fragments (such as an advance split across
-     * a 0.5° tile border) back into continuous polygons before checking >= 1.0 km².
+     * a 0.5° tile border) back into continuous polygons before checking >= 0.05 km².
      */
     function dissolveDiffPieces(pieces) {
       if (!pieces || pieces.length <= 1) return pieces || [];
@@ -1506,9 +1506,11 @@
           const areaKm2 = turf.area(piece) / 1_000_000;
           if (areaKm2 < MIN_ADVANCE_AREA_KM2) continue;
 
-          const perimKm = turf.length(turf.polygonToLine(piece), { units: "kilometers" });
-          const meanThicknessKm = perimKm > 0 ? areaKm2 / (perimKm * 0.5) : 0;
-          if (meanThicknessKm < MIN_MEAN_WIDTH_KM) continue;
+          if (MIN_MEAN_WIDTH_KM > 0) {
+            const perimKm = turf.length(turf.polygonToLine(piece), { units: "kilometers" });
+            const meanThicknessKm = perimKm > 0 ? areaKm2 / (perimKm * 0.5) : 0;
+            if (meanThicknessKm < MIN_MEAN_WIDTH_KM) continue;
+          }
 
           piece.properties = {
             ...(piece.properties || {}),
@@ -1573,7 +1575,7 @@
       try {
         const bbox = turf.bbox(piece);
         const widthKm = turf.distance([bbox[0], bbox[1]], [bbox[2], bbox[1]], { units: "kilometers" });
-        const cellSideKm = Math.max(0.2, Math.min(1.5, widthKm / 5));
+        const cellSideKm = Math.max(0.15, Math.min(1.5, widthKm / 5));
         const grid = turf.pointGrid(bbox, cellSideKm, { units: "kilometers", mask: piece });
         for (let i = 0; i < grid.features.length && i < 25; i++) {
           candidates.push(grid.features[i]);
@@ -1638,7 +1640,7 @@
           }
         }
 
-        // 2. Secondary ISW 7-Day Russian Advances (adds any >= 1 km² RU gains not yet in primary)
+        // 2. Secondary ISW 7-Day Russian Advances (adds any >= 0.05 km² RU gains not yet in primary)
         if (
           baselineDsPolys.length > 0 &&
           latestIswPolys.length > 0 &&
@@ -1684,7 +1686,7 @@
           }
         }
 
-        // 4. Secondary Same-Source ISW 7-Day Diff (adds OPSEC-delayed Ukrainian gains >= 1 km²)
+        // 4. Secondary Same-Source ISW 7-Day Diff (adds OPSEC-delayed Ukrainian gains >= 0.05 km²)
         if (
           baselineDsPolys.length > 0 &&
           latestIswPolys.length > 0 &&
@@ -1714,7 +1716,7 @@
           }
         }
 
-        // 5. Generate Directional Arrows for Every Advance Pocket >= 1.0 km²
+        // 5. Generate Directional Arrows for Every Advance Pocket >= 0.05 km²
         for (const piece of [...ruPolys, ...uaPolys]) {
           const side = piece.properties.side;
           let bearing = side === "ru" ? 270 : 90;
@@ -1726,7 +1728,7 @@
             const { spearheadPt, originPt } = findAdvanceSpearhead(piece, indexedBaselineLines, paddedBbox);
             anchorPt = spearheadPt;
 
-            if (anchorPt && originPt && turf.distance(originPt, anchorPt, { units: "kilometers" }) > 0.04) {
+            if (anchorPt && originPt && turf.distance(originPt, anchorPt, { units: "kilometers" }) > 0.02) {
               bearing = turf.bearing(originPt, anchorPt);
               const mid = turf.midpoint(originPt, anchorPt);
               if (turf.booleanPointInPolygon(mid, piece)) {
@@ -1846,10 +1848,10 @@
               "interpolate",
               ["linear"],
               ["zoom"],
-              5.5, 0.42,
-              8, 0.58,
-              10, 0.74,
-              13, 0.9
+              5.5, 0.36,
+              8, 0.52,
+              10, 0.70,
+              13, 0.88
             ]
           },
           paint: {
@@ -1866,8 +1868,8 @@
         hasIswSecondary: Boolean(secondaryObj && secondaryObj.latestFc),
         ruPockets: ruPolys.length,
         uaPockets: uaPolys.length,
-        ruTotalKm2: ruTotalKm2.toFixed(1),
-        uaTotalKm2: uaTotalKm2.toFixed(1)
+        ruTotalKm2: ruTotalKm2.toFixed(2),
+        uaTotalKm2: uaTotalKm2.toFixed(2)
       };
     }
 
@@ -2026,11 +2028,11 @@
 
         frontlineSourceNoteEl.innerHTML =
           `<strong>Primary:</strong> ${latest.sourceLabel} (${latestDateStr}${baselineDateStr})${secondaryBadge}<br/>` +
-          `<strong>7d Advances (≥1 km²):</strong> RU +${advStats.ruTotalKm2} km² (${advStats.ruPockets}) · UA +${advStats.uaTotalKm2} km² (${advStats.uaPockets})`;
+          `<strong>7d Advances (≥0.05 km²):</strong> RU +${advStats.ruTotalKm2} km² (${advStats.ruPockets}) · UA +${advStats.uaTotalKm2} km² (${advStats.uaPockets})`;
 
         if (advStats.hasBaseline) {
           setStatus(
-            `Synced at ${syncTimeStr} (${advStats.ruPockets + advStats.uaPockets} advances \u2265 1 km\u00B2 active).`,
+            `Synced at ${syncTimeStr} (${advStats.ruPockets + advStats.uaPockets} advances \u2265 0.05 km\u00B2 active).`,
             "#16a34a"
           );
         } else {
