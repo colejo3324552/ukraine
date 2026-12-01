@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ukraine & Surrounding Region — Multi-Source Frontline & 7-Day Advances Map</title>
+  <title>Ukraine & Surrounding Region — Live Frontline & Full-Front Momentum Map</title>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <style>
     * {
@@ -64,7 +64,7 @@
       color: #374151;
     }
 
-    .fixed-window-badge {
+    .live-badge {
       display: inline-flex;
       align-items: center;
       gap: 5px;
@@ -102,7 +102,7 @@
       left: 14px;
       padding: 12px 14px;
       min-width: 285px;
-      max-width: 400px;
+      max-width: 405px;
       font-size: 12px;
       line-height: 1.35;
     }
@@ -177,7 +177,7 @@
       right: 54px;
       padding: 8px 12px;
       font-size: 12px;
-      max-width: 480px;
+      max-width: 460px;
     }
 
     #status-text {
@@ -196,13 +196,13 @@
   </style>
 </head>
 <body>
-  <div id="map" aria-label="Interactive political, road, frontline, and 7-day advances map of Ukraine"></div>
+  <div id="map" aria-label="Interactive political, road, frontline, and full-front momentum map of Ukraine"></div>
 
   <div id="title-box" class="hud-panel">
     <h1>Ukraine & Surrounding Region</h1>
-    <p>Primary DeepStateMap frontline tracking corroborated with ISW daily control data for all 7-day advances (≥ 0.05 km²).</p>
+    <p>Live DeepStateMap frontline control with full-front operational momentum vectors corroborated via ISW data.</p>
     <div class="controls-row">
-      <span class="fixed-window-badge">Window: Last 7 Days (≥ 0.05 km²)</span>
+      <span class="live-badge">Live Frontline + Full-Front Momentum</span>
       <button type="button" class="sync-btn" id="sync-now-btn" title="Fetch latest DeepStateMap & ISW data">Sync Now</button>
     </div>
   </div>
@@ -225,12 +225,12 @@
       <span>Russia, Crimea & Russian-occupied</span>
     </div>
     <div class="legend-row">
-      <span class="arrow-badge" style="background: #7f1d1d;">➔</span>
-      <span><strong>7-day Russian advance</strong> (≥ 0.05 km²)</span>
+      <span class="arrow-badge" style="background: #991b1b;">➔</span>
+      <span><strong>Russian frontline momentum</strong> (front vector)</span>
     </div>
     <div class="legend-row">
-      <span class="arrow-badge" style="background: #1e3a8a;">➔</span>
-      <span><strong>7-day Ukrainian advance</strong> (≥ 0.05 km²)</span>
+      <span class="arrow-badge" style="background: #1d4ed8;">➔</span>
+      <span><strong>Ukrainian frontline momentum</strong> (front vector)</span>
     </div>
     <div class="legend-row">
       <span class="swatch" style="background: rgba(107, 114, 128, 0.40);"></span>
@@ -249,7 +249,7 @@
       <span>Town, municipal & district borders</span>
     </div>
     <div class="legend-note" id="frontline-source-note">
-      Frontline polygons: loading DeepStateMap (primary) + ISW feed...
+      Frontline & momentum vectors: loading DeepStateMap + ISW...
     </div>
   </div>
 
@@ -278,11 +278,11 @@
     const DAY_MS = 24 * 60 * 60 * 1000;
     const AUTO_REFRESH_MS = 15 * 60 * 1000;
 
-    // Preserved User Filter Settings
-    const MIN_ADVANCE_AREA_KM2 = 0.05;
-    const MIN_MEAN_WIDTH_KM = 0;
-
-    // Full active combat zone bounding box [minLon, minLat, maxLon, maxLat]
+    // Vector derivation & full-front spacing parameters
+    const MIN_MOMENTUM_AREA_KM2 = 0.05;
+    const FRONT_SAMPLE_STEP_KM = 2.0;
+    const BACKBONE_ARROW_SPACING_KM = 14.0;
+    const TACTICAL_ARROW_SPACING_KM = 3.5;
     const FRONTLINE_DIFF_BBOX = [30.0, 45.8, 41.0, 52.5];
     const DIFF_TILE_STEP_DEG = 0.5;
 
@@ -297,20 +297,16 @@
       occupiedLine: "#b91c1c",
       contested: "#6b7280",
       contestedLine: "#4b5563",
-      ruAdvanceFill: "#7f1d1d",
-      ruAdvanceLine: "#450a0a",
-      uaAdvanceFill: "#1e3a8a",
-      uaAdvanceLine: "#172554",
       countryOpacity: 0.48,
       crimeaOpacity: 0.48,
       occupiedOpacity: 0.48,
-      contestedOpacity: 0.40,
-      advanceOpacity: 0.86
+      contestedOpacity: 0.40
     };
 
     let ukraineBoundaryFeature = null;
     let ukraineBoundaryBufferedFeature = null;
     let ukraineBoundaryBbox = null;
+    let ukraineOuterBorderRibbon = null;
 
     const statusMessageEl = document.getElementById("status-message");
     const statusDotEl = document.getElementById("status-dot");
@@ -409,6 +405,12 @@
       return iso ? iso.replace(/-/g, "") : null;
     }
 
+    function bearingToCompass(deg) {
+      const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+      const normalized = ((deg % 360) + 360) % 360;
+      return dirs[Math.round(normalized / 45) % 8];
+    }
+
     function parseColorRgb(colorStr) {
       if (typeof colorStr !== "string") return null;
       const s = colorStr.trim();
@@ -450,13 +452,13 @@
       ctx.translate(size / 2, size / 2);
 
       ctx.beginPath();
-      ctx.moveTo(0, -24);
-      ctx.lineTo(18, -2);
+      ctx.moveTo(0, -25);
+      ctx.lineTo(19, -2);
       ctx.lineTo(7, -2);
-      ctx.lineTo(7, 22);
-      ctx.lineTo(-7, 22);
+      ctx.lineTo(7, 23);
+      ctx.lineTo(-7, 23);
       ctx.lineTo(-7, -2);
-      ctx.lineTo(-18, -2);
+      ctx.lineTo(-19, -2);
       ctx.closePath();
 
       ctx.lineWidth = 5;
@@ -471,12 +473,12 @@
       return ctx.getImageData(0, 0, size, size);
     }
 
-    function registerAdvanceArrowIcons() {
-      if (!map.hasImage("ru-advance-arrow")) {
-        map.addImage("ru-advance-arrow", createArrowIconImageData("#991b1b", "#ffffff"));
+    function registerMomentumArrowIcons() {
+      if (!map.hasImage("ru-momentum-arrow")) {
+        map.addImage("ru-momentum-arrow", createArrowIconImageData("#991b1b", "#ffffff"));
       }
-      if (!map.hasImage("ua-advance-arrow")) {
-        map.addImage("ua-advance-arrow", createArrowIconImageData("#1d4ed8", "#ffffff"));
+      if (!map.hasImage("ua-momentum-arrow")) {
+        map.addImage("ua-momentum-arrow", createArrowIconImageData("#1d4ed8", "#ffffff"));
       }
     }
 
@@ -568,7 +570,7 @@
       ];
 
       for (const layer of style.layers) {
-        if (layer.type !== "symbol" || layer.id === "recent-advances-arrows") continue;
+        if (layer.type !== "symbol" || layer.id === "frontline-momentum-arrows") continue;
         try {
           map.setLayoutProperty(layer.id, "text-field", englishFieldExpr);
           map.setPaintProperty(layer.id, "text-opacity", 1);
@@ -605,7 +607,7 @@
           id.startsWith("ukraine-") ||
           id.startsWith("crimea-") ||
           id.startsWith("deepstate-") ||
-          id.startsWith("recent-advances-") ||
+          id.startsWith("frontline-momentum-") ||
           id === "enhanced-town-borders"
         ) {
           continue;
@@ -793,9 +795,14 @@
           const merged = ukraineParts.length === 1 ? ukraineParts[0] : safeUnionArray(ukraineParts)[0];
           if (merged) {
             ukraineBoundaryFeature = turf.simplify(merged, { tolerance: 0.002, highQuality: false });
-            // 5 km outward buffer prevents coarse Natural Earth border vertices from shaving area off border-sector advances
-            ukraineBoundaryBufferedFeature = turf.buffer(ukraineBoundaryFeature, 5, { units: "kilometers" }) || ukraineBoundaryFeature;
+            ukraineBoundaryBufferedFeature =
+              turf.buffer(ukraineBoundaryFeature, 5, { units: "kilometers" }) || ukraineBoundaryFeature;
             ukraineBoundaryBbox = turf.bbox(ukraineBoundaryBufferedFeature);
+
+            // 1.8 km ribbon along Ukraine's international border & coastline so rear borders
+            // (e.g., eastern Luhansk/Donetsk border with Russia) are never mistaken for the frontline
+            const borderLines = turf.polygonToLine(ukraineBoundaryFeature);
+            ukraineOuterBorderRibbon = turf.buffer(borderLines, 1.8, { units: "kilometers" });
           }
         } catch (_e) {}
       }
@@ -1012,7 +1019,6 @@
       );
       const rgb = parseColorRgb(fillRaw);
 
-      // 1. Exclude DeepState tactical attack-arrow polygons
       if (
         labelText.includes("напрямок") ||
         labelText.includes("direction") ||
@@ -1024,7 +1030,6 @@
         return "ignore";
       }
 
-      // 2. Liberated territory (Ukraine)
       if (
         labelText.includes("звільнено") ||
         labelText.includes("liberated") ||
@@ -1034,7 +1039,6 @@
         return "liberated";
       }
 
-      // 3. Contested / Gray zone
       if (
         labelText.includes("невідомий") ||
         labelText.includes("unknown status") ||
@@ -1048,7 +1052,6 @@
         return "contested";
       }
 
-      // 4. Confirmed Russian-occupied control zones
       if (
         labelText.includes("окуповано") ||
         labelText.includes("occupied") ||
@@ -1081,7 +1084,6 @@
             fc,
             dateLabel: isoDate,
             timestampMs: targetMs,
-            fileName,
             sourceHint: "deepstate-mirror"
           };
         })
@@ -1190,1011 +1192,3 @@
             return null;
           })
           .filter(Boolean)
-          .sort((a, b) => a.ms - b.ms);
-
-        if (entries.length > 1) {
-          const newest = entries[entries.length - 1];
-          latestDateLabel = newest.iso;
-          const targetMs = newest.ms - LOOKBACK_DAYS * DAY_MS;
-          let bestEntry = null;
-          let bestDiff = Infinity;
-
-          for (const ent of entries) {
-            if (ent.ms >= newest.ms - 24 * 3600 * 1000) continue;
-            const diff = Math.abs(ent.ms - targetMs);
-            if (diff < bestDiff) {
-              bestDiff = diff;
-              bestEntry = ent;
-            }
-          }
-
-          if (bestEntry) {
-            if (bestEntry.fc) {
-              baselineIswFc = bestEntry.fc;
-              baselineDateLabel = bestEntry.iso;
-            } else if (bestEntry.file) {
-              try {
-                baselineIswFc = await loadGeoJSON(ISW_FUSED_BASE_URL + bestEntry.file, `ISW ${bestEntry.iso}`);
-                baselineDateLabel = bestEntry.iso;
-              } catch (_e) {}
-            }
-          }
-        }
-
-        if (!baselineIswFc) {
-          const baseRefMs = parseSafeTimestampMs(
-            currentMeta?.date || currentMeta?.updatedAt || currentMeta?.latest || latestIswFc?.date
-          ) || refMs;
-          latestDateLabel = latestDateLabel || formatIsoDateFromMs(baseRefMs);
-
-          try {
-            const snap = await Promise.any(
-              [7, 8, 6, 9, 5, 10].map(async (offset) => {
-                const iso = formatIsoDateFromMs(baseRefMs - offset * DAY_MS);
-                const fc = await loadGeoJSON(`${ISW_FUSED_BASE_URL}${iso}.geojson`, `ISW ${iso}`);
-                return { fc, iso };
-              })
-            );
-            baselineIswFc = snap.fc;
-            baselineDateLabel = snap.iso;
-          } catch (_e) {}
-        }
-
-        return {
-          latestFc: latestIswFc,
-          latestDateLabel,
-          baselineFc: baselineIswFc,
-          baselineDateLabel,
-          sourceHint: "isw-fused-mirror"
-        };
-      } catch (err) {
-        console.warn("Secondary ISW+DeepState feed unavailable:", err);
-        return null;
-      }
-    }
-
-    async function loadAllFrontlineSources() {
-      let latestResult = null;
-
-      try {
-        const directPayload = await fetchJSON(DEEPSTATE_DIRECT_URL, "DeepStateMap direct API");
-        const { fc, updatedAt } = extractDeepStateFeatureCollection(directPayload);
-        const parsedMs = parseSafeTimestampMs(updatedAt) || Date.now();
-        latestResult = {
-          fc,
-          sourceLabel: "DeepStateMap.Live",
-          sourceHint: "direct",
-          updatedAt: formatIsoDateFromMs(parsedMs) || (updatedAt != null ? String(updatedAt) : null),
-          timestampMs: parsedMs
-        };
-      } catch (directErr) {
-        console.warn("Direct DeepStateMap API failed, probing mirrors:", directErr);
-      }
-
-      const nowMs = Date.now();
-      if (!latestResult) {
-        try {
-          const snap = await Promise.any(
-            [0, 1, 2, 3, 4, 5].map((d) => fetchRawMirrorForDay(nowMs - d * DAY_MS))
-          );
-          latestResult = {
-            fc: snap.fc,
-            sourceLabel: `DeepState Mirror (${snap.dateLabel})`,
-            sourceHint: snap.sourceHint,
-            updatedAt: snap.dateLabel,
-            timestampMs: snap.timestampMs
-          };
-        } catch (_err) {
-          const iswOnly = await loadSecondaryIswFusedData(nowMs);
-          if (iswOnly && iswOnly.latestFc) {
-            return {
-              latest: {
-                fc: iswOnly.latestFc,
-                sourceLabel: "DeepState+ISW Feed",
-                sourceHint: "isw-fused-mirror",
-                updatedAt: iswOnly.latestDateLabel || formatIsoDateFromMs(nowMs),
-                timestampMs: parseSafeTimestampMs(iswOnly.latestDateLabel) || nowMs
-              },
-              baseline: iswOnly.baselineFc
-                ? {
-                    fc: iswOnly.baselineFc,
-                    dateLabel: iswOnly.baselineDateLabel,
-                    sourceHint: "isw-fused-mirror"
-                  }
-                : null,
-              secondary: iswOnly
-            };
-          }
-          throw new Error("No DeepStateMap or ISW frontline feed reachable.");
-        }
-      }
-
-      const refMs = latestResult.timestampMs || nowMs;
-
-      const [dsBaseline, iswSecondary] = await Promise.all([
-        loadDeepState7DayBaseline(refMs),
-        loadSecondaryIswFusedData(refMs)
-      ]);
-
-      return {
-        latest: latestResult,
-        baseline: dsBaseline,
-        secondary: iswSecondary
-      };
-    }
-
-    function bboxesOverlap(a, b, pad = 0) {
-      return (
-        a[0] - pad <= b[2] + pad &&
-        a[2] + pad >= b[0] - pad &&
-        a[1] - pad <= b[3] + pad &&
-        a[3] + pad >= b[1] - pad
-      );
-    }
-
-    /**
-     * Normalizes precision and repairs self-intersecting rings without throwing.
-     */
-    function sanitizePolygon(feat) {
-      if (!feat || !feat.geometry) return null;
-      try {
-        const trunc = turf.truncate(feat, { precision: 6, coordinates: 2, mutate: false });
-        return turf.cleanCoords(trunc);
-      } catch (_e) {
-        return feat;
-      }
-    }
-
-    function repairZeroBuffer(feat) {
-      try {
-        const buffered = turf.buffer(feat, 0, { units: "kilometers" });
-        if (buffered && buffered.geometry) return buffered;
-      } catch (_e) {}
-      return feat;
-    }
-
-    function extractOccupiedPolygons(fc, sourceHint) {
-      const polygons = [];
-      if (!fc || !Array.isArray(fc.features)) return polygons;
-
-      for (const feat of fc.features) {
-        if (!feat || !feat.geometry) continue;
-        const gType = feat.geometry.type;
-        if (gType !== "Polygon" && gType !== "MultiPolygon") continue;
-
-        const cat = classifyFrontlineFeature(feat.properties || {}, sourceHint);
-        if (cat !== "occupied") continue;
-
-        const bbox = turf.bbox(feat);
-        if (!bboxesOverlap(bbox, FRONTLINE_DIFF_BBOX)) continue;
-
-        try {
-          const cleaned = sanitizePolygon(feat);
-          const flat = turf.flatten(cleaned);
-          for (const poly of flat.features) {
-            if (!poly.geometry || !poly.geometry.coordinates || poly.geometry.coordinates.length === 0) continue;
-            const pBbox = turf.bbox(poly);
-            if (!bboxesOverlap(pBbox, FRONTLINE_DIFF_BBOX)) continue;
-            // Skip static Crimea peninsula polygon
-            if (pBbox[3] < 46.15 && pBbox[2] < 36.7 && pBbox[0] > 32.0) continue;
-            if (turf.area(poly) < 500) continue;
-            polygons.push({ poly, bbox: pBbox });
-          }
-        } catch (_e) {}
-      }
-      return polygons;
-    }
-
-    /**
-     * Safely unions a small local list of polygons. If any polygon triggers a
-     * topology error, repairs with buffer(0) or keeps non-mergeable pieces intact
-     * so downstream polygons are NEVER dropped.
-     */
-    function safeUnionArray(polys) {
-      const rawList = polys.map((p) => sanitizePolygon(p.poly ? p.poly : p)).filter(Boolean);
-      if (rawList.length <= 1) return rawList;
-
-      try {
-        const batch = turf.union(turf.featureCollection(rawList));
-        if (batch) return turf.flatten(batch).features;
-      } catch (_batchErr) {}
-
-      let mergedList = [rawList[0]];
-      for (let i = 1; i < rawList.length; i++) {
-        let candidate = rawList[i];
-        let didMerge = false;
-
-        for (let j = 0; j < mergedList.length; j++) {
-          try {
-            const res = turf.union(turf.featureCollection([mergedList[j], candidate]));
-            if (res) {
-              mergedList[j] = res;
-              didMerge = true;
-              break;
-            }
-          } catch (_e1) {
-            try {
-              const resRepaired = turf.union(
-                turf.featureCollection([repairZeroBuffer(mergedList[j]), repairZeroBuffer(candidate)])
-              );
-              if (resRepaired) {
-                mergedList[j] = resRepaired;
-                didMerge = true;
-                break;
-              }
-            } catch (_e2) {}
-          }
-        }
-
-        if (!didMerge) {
-          mergedList.push(candidate);
-        }
-      }
-
-      const flattened = [];
-      for (const item of mergedList) {
-        try {
-          flattened.push(...turf.flatten(item).features);
-        } catch (_e) {
-          flattened.push(item);
-        }
-      }
-      return flattened;
-    }
-
-    /**
-     * Connected-component clustering by bounding-box overlap (~50 m tolerance):
-     * Joins advances split across 0.5° tile seams without ever running a global
-     * union across hundreds of distant polygons across Ukraine.
-     */
-    function clusterUnion(pieces) {
-      if (!pieces || pieces.length === 0) return [];
-      const items = pieces
-        .map((p) => sanitizePolygon(p.poly ? p.poly : p))
-        .filter((p) => p && p.geometry && p.geometry.coordinates && p.geometry.coordinates.length > 0)
-        .map((poly) => ({ poly, bbox: turf.bbox(poly), visited: false }));
-
-      const output = [];
-      const PAD_DEG = 0.0006;
-
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].visited) continue;
-        items[i].visited = true;
-
-        const cluster = [items[i].poly];
-        const queue = [items[i]];
-
-        while (queue.length > 0) {
-          const curr = queue.shift();
-          for (let j = 0; j < items.length; j++) {
-            if (items[j].visited) continue;
-            if (bboxesOverlap(curr.bbox, items[j].bbox, PAD_DEG)) {
-              items[j].visited = true;
-              cluster.push(items[j].poly);
-              queue.push(items[j]);
-            }
-          }
-        }
-
-        output.push(...safeUnionArray(cluster));
-      }
-
-      return output;
-    }
-
-    function getCleanTileParts(indexedPolys, tileBbox) {
-      const parts = [];
-      for (const item of indexedPolys) {
-        if (!bboxesOverlap(item.bbox, tileBbox)) continue;
-        try {
-          const clipped = turf.bboxClip(item.poly, tileBbox);
-          if (!clipped || !clipped.geometry) continue;
-          const flat = turf.flatten(clipped);
-          for (const f of flat.features) {
-            if (!f.geometry || !f.geometry.coordinates || f.geometry.coordinates.length === 0) continue;
-            const cleanF = sanitizePolygon(f);
-            if (!cleanF || turf.area(cleanF) < 250) continue;
-            try {
-              const unkinked = turf.unkinkPolygon(cleanF);
-              for (const u of unkinked.features) {
-                if (turf.area(u) >= 250) parts.push(u);
-              }
-            } catch (_uErr) {
-              parts.push(repairZeroBuffer(cleanF));
-            }
-          }
-        } catch (_cErr) {}
-      }
-      return parts;
-    }
-
-    function subtractPolygonSafe(mPoly, sPoly) {
-      try {
-        const res = turf.difference(turf.featureCollection([mPoly, sPoly]));
-        return res ? turf.flatten(res).features : [];
-      } catch (_e1) {
-        try {
-          const resRepaired = turf.difference(
-            turf.featureCollection([repairZeroBuffer(mPoly), repairZeroBuffer(sPoly)])
-          );
-          return resRepaired ? turf.flatten(resRepaired).features : [];
-        } catch (_e2) {
-          return [mPoly];
-        }
-      }
-    }
-
-    function tiledPolygonDiff(minuendIndexed, subtrahendIndexed) {
-      if (!minuendIndexed || minuendIndexed.length === 0) return [];
-      if (!subtrahendIndexed || subtrahendIndexed.length === 0) return [];
-
-      const [minX, minY, maxX, maxY] = FRONTLINE_DIFF_BBOX;
-      const rawTileResults = [];
-
-      for (let x = minX; x < maxX; x += DIFF_TILE_STEP_DEG) {
-        for (let y = minY; y < maxY; y += DIFF_TILE_STEP_DEG) {
-          const tileBbox = [x, y, Math.min(maxX, x + DIFF_TILE_STEP_DEG), Math.min(maxY, y + DIFF_TILE_STEP_DEG)];
-          const minParts = getCleanTileParts(minuendIndexed, tileBbox);
-          if (minParts.length === 0) continue;
-
-          const subParts = getCleanTileParts(subtrahendIndexed, tileBbox);
-          if (subParts.length === 0) {
-            rawTileResults.push(...minParts);
-            continue;
-          }
-
-          let tileDiffs = minParts;
-          for (const sPoly of subParts) {
-            const sBbox = turf.bbox(sPoly);
-            const nextDiffs = [];
-            for (const mPoly of tileDiffs) {
-              if (!bboxesOverlap(turf.bbox(mPoly), sBbox, 0.0001)) {
-                nextDiffs.push(mPoly);
-                continue;
-              }
-              nextDiffs.push(...subtractPolygonSafe(mPoly, sPoly));
-            }
-            tileDiffs = nextDiffs;
-            if (tileDiffs.length === 0) break;
-          }
-
-          rawTileResults.push(...tileDiffs);
-        }
-      }
-
-      // Reassemble any advances that straddled a 0.5° tile boundary without global union failures
-      return clusterUnion(rawTileResults);
-    }
-
-    function clipFeatureToUkraine(feat, useBufferedBorder = false) {
-      const maskFeat = useBufferedBorder && ukraineBoundaryBufferedFeature
-        ? ukraineBoundaryBufferedFeature
-        : ukraineBoundaryFeature;
-
-      if (!maskFeat || !feat || typeof turf === "undefined") return [feat];
-
-      const fBbox = turf.bbox(feat);
-      if (ukraineBoundaryBbox && !bboxesOverlap(fBbox, ukraineBoundaryBbox)) {
-        return [];
-      }
-
-      if (fBbox[3] < 49.35 && fBbox[2] < 37.55) {
-        return [feat];
-      }
-
-      try {
-        const clipped = turf.intersect(turf.featureCollection([feat, maskFeat]));
-        if (!clipped) return [];
-        const parts = turf.flatten(clipped).features;
-        return parts.map((p) => ({
-          ...p,
-          properties: { ...(feat.properties || {}) }
-        }));
-      } catch (_err) {
-        try {
-          const pt = turf.pointOnFeature(feat);
-          return turf.booleanPointInPolygon(pt, maskFeat) ? [feat] : [];
-        } catch (_e2) {
-          return [feat];
-        }
-      }
-    }
-
-    function filterAndCleanMajorAdvances(rawPieces) {
-      const merged = clusterUnion(rawPieces);
-      const cleaned = [];
-
-      for (const raw of merged) {
-        if (!raw || !raw.geometry) continue;
-
-        const inUkraineParts = clipFeatureToUkraine(raw, true);
-        for (const piece of inUkraineParts) {
-          const areaKm2 = turf.area(piece) / 1_000_000;
-          if (areaKm2 < MIN_ADVANCE_AREA_KM2) continue;
-
-          if (MIN_MEAN_WIDTH_KM > 0) {
-            const perimKm = turf.length(turf.polygonToLine(piece), { units: "kilometers" });
-            const meanThicknessKm = perimKm > 0 ? areaKm2 / (perimKm * 0.5) : 0;
-            if (meanThicknessKm < MIN_MEAN_WIDTH_KM) continue;
-          }
-
-          piece.properties = {
-            ...(piece.properties || {}),
-            areaSqKm: Number(areaKm2.toFixed(2))
-          };
-          cleaned.push(piece);
-        }
-      }
-      return cleaned;
-    }
-
-    function buildIndexedBoundaryLines(indexedPolys) {
-      if (!indexedPolys || indexedPolys.length === 0) return [];
-      const indexed = [];
-      for (const item of indexedPolys) {
-        const poly = item.poly ? item.poly : item;
-        try {
-          const lines = turf.flatten(turf.polygonToLine(poly));
-          for (const lineFeat of lines.features) {
-            if (!lineFeat.geometry || lineFeat.geometry.type !== "LineString") continue;
-            indexed.push({
-              feat: lineFeat,
-              bbox: turf.bbox(lineFeat)
-            });
-          }
-        } catch (_e) {}
-      }
-      return indexed;
-    }
-
-    function distanceToIndexedLinesKm(indexedLines, targetPt, searchBbox) {
-      let bestNearest = null;
-      let bestDist = Infinity;
-
-      for (const item of indexedLines) {
-        if (searchBbox && !bboxesOverlap(item.bbox, searchBbox)) continue;
-        const snapped = turf.nearestPointOnLine(item.feat, targetPt, { units: "kilometers" });
-        const d = snapped?.properties?.dist ?? Infinity;
-        if (d < bestDist) {
-          bestDist = d;
-          bestNearest = snapped;
-        }
-      }
-
-      return { dist: bestDist, snapped: bestNearest };
-    }
-
-    function findAdvanceSpearhead(piece, indexedBaselineLines, paddedBbox) {
-      const candidates = [];
-
-      try {
-        candidates.push(turf.pointOnFeature(piece));
-      } catch (_e) {}
-
-      try {
-        const cent = turf.centroid(piece);
-        if (turf.booleanPointInPolygon(cent, piece)) {
-          candidates.push(cent);
-        }
-      } catch (_e) {}
-
-      try {
-        const bbox = turf.bbox(piece);
-        const widthKm = turf.distance([bbox[0], bbox[1]], [bbox[2], bbox[1]], { units: "kilometers" });
-        const cellSideKm = Math.max(0.15, Math.min(1.5, widthKm / 5));
-        const grid = turf.pointGrid(bbox, cellSideKm, { units: "kilometers", mask: piece });
-        for (let i = 0; i < grid.features.length && i < 25; i++) {
-          candidates.push(grid.features[i]);
-        }
-      } catch (_e) {}
-
-      let bestPoint = candidates[0] || null;
-      let bestOrigin = null;
-      let maxPenetrationDist = -1;
-
-      for (const pt of candidates) {
-        const { dist, snapped } = distanceToIndexedLinesKm(indexedBaselineLines, pt, paddedBbox);
-        if (snapped && dist < 80 && dist > maxPenetrationDist) {
-          maxPenetrationDist = dist;
-          bestPoint = pt;
-          bestOrigin = snapped;
-        }
-      }
-
-      return { spearheadPt: bestPoint, originPt: bestOrigin };
-    }
-
-    async function renderAdvancesAsync(latestFc, latestHint, baselineObj, secondaryObj) {
-      let ruPolys = [];
-      let uaPolys = [];
-      let allArrows = [];
-
-      if (typeof turf !== "undefined") {
-        await yieldToBrowser();
-        const latestDsPolys = extractOccupiedPolygons(latestFc, latestHint);
-        const baselineDsPolys = baselineObj && baselineObj.fc
-          ? extractOccupiedPolygons(baselineObj.fc, baselineObj.sourceHint)
-          : [];
-
-        await yieldToBrowser();
-        const latestIswPolys = secondaryObj && secondaryObj.latestFc
-          ? extractOccupiedPolygons(secondaryObj.latestFc, secondaryObj.sourceHint)
-          : [];
-        const baselineIswPolys = secondaryObj && secondaryObj.baselineFc
-          ? extractOccupiedPolygons(secondaryObj.baselineFc, secondaryObj.sourceHint)
-          : [];
-
-        const primaryLatest = latestDsPolys.length > 0 ? latestDsPolys : latestIswPolys;
-        const primaryBaseline = baselineDsPolys.length > 0 ? baselineDsPolys : baselineIswPolys;
-
-        await yieldToBrowser();
-        const indexedBaselineLines = buildIndexedBoundaryLines(primaryBaseline);
-
-        // 1. Primary 7-Day Russian Advances (Latest Occupied - Baseline Occupied)
-        if (primaryLatest.length > 0 && primaryBaseline.length > 0) {
-          const rawRuPieces = tiledPolygonDiff(primaryLatest, primaryBaseline);
-          const cleanRuPieces = filterAndCleanMajorAdvances(rawRuPieces);
-
-          for (const piece of cleanRuPieces) {
-            piece.properties = {
-              side: "ru",
-              title: "7-Day Russian Advance",
-              areaSqKm: piece.properties.areaSqKm,
-              verification: baselineDsPolys.length > 0 ? "DeepStateMap (Primary)" : "DeepStateMap + ISW Feed"
-            };
-            ruPolys.push(piece);
-          }
-        }
-
-        // 2. Secondary ISW 7-Day Russian Advances (adds any >= 0.05 km² RU gains not yet in primary)
-        if (
-          baselineDsPolys.length > 0 &&
-          latestIswPolys.length > 0 &&
-          baselineIswPolys.length > 0
-        ) {
-          const rawIswRuPieces = tiledPolygonDiff(latestIswPolys, baselineIswPolys);
-          const cleanIswRuPieces = filterAndCleanMajorAdvances(rawIswRuPieces);
-          const existingRuIndexed = ruPolys.map((p) => ({ poly: p, bbox: turf.bbox(p) }));
-
-          for (const piece of cleanIswRuPieces) {
-            let netPieces = [piece];
-            if (existingRuIndexed.length > 0) {
-              netPieces = filterAndCleanMajorAdvances(
-                tiledPolygonDiff([{ poly: piece, bbox: turf.bbox(piece) }], existingRuIndexed)
-              );
-            }
-
-            for (const np of netPieces) {
-              np.properties = {
-                side: "ru",
-                title: "7-Day Russian Advance",
-                areaSqKm: np.properties.areaSqKm,
-                verification: "Confirmed: ISW 7-Day Frontline Feed"
-              };
-              ruPolys.push(np);
-            }
-          }
-        }
-
-        // 3. Primary 7-Day Ukrainian Advances (Baseline Occupied - Latest Occupied)
-        if (primaryBaseline.length > 0 && primaryLatest.length > 0) {
-          const rawUaPieces = tiledPolygonDiff(primaryBaseline, primaryLatest);
-          const cleanUaPieces = filterAndCleanMajorAdvances(rawUaPieces);
-
-          for (const piece of cleanUaPieces) {
-            piece.properties = {
-              side: "ua",
-              title: "7-Day Ukrainian Advance",
-              areaSqKm: piece.properties.areaSqKm,
-              verification: baselineDsPolys.length > 0 ? "DeepStateMap (Primary)" : "DeepStateMap + ISW Feed"
-            };
-            uaPolys.push(piece);
-          }
-        }
-
-        // 4. Secondary Same-Source ISW 7-Day Diff (adds OPSEC-delayed Ukrainian gains >= 0.05 km²)
-        if (
-          baselineDsPolys.length > 0 &&
-          latestIswPolys.length > 0 &&
-          baselineIswPolys.length > 0
-        ) {
-          const rawIswUaPieces = tiledPolygonDiff(baselineIswPolys, latestIswPolys);
-          const cleanIswUaPieces = filterAndCleanMajorAdvances(rawIswUaPieces);
-          const existingUaIndexed = uaPolys.map((p) => ({ poly: p, bbox: turf.bbox(p) }));
-
-          for (const piece of cleanIswUaPieces) {
-            let netPieces = [piece];
-            if (existingUaIndexed.length > 0) {
-              netPieces = filterAndCleanMajorAdvances(
-                tiledPolygonDiff([{ poly: piece, bbox: turf.bbox(piece) }], existingUaIndexed)
-              );
-            }
-
-            for (const np of netPieces) {
-              np.properties = {
-                side: "ua",
-                title: "7-Day Ukrainian Advance",
-                areaSqKm: np.properties.areaSqKm,
-                verification: "Confirmed: ISW 7-Day Feed (DeepState OPSEC Lag)"
-              };
-              uaPolys.push(np);
-            }
-          }
-        }
-
-        // 5. Generate Directional Arrows for Every Advance Pocket >= 0.05 km²
-        for (const piece of [...ruPolys, ...uaPolys]) {
-          const side = piece.properties.side;
-          let bearing = side === "ru" ? 270 : 90;
-          let anchorPt = null;
-
-          try {
-            const b = turf.bbox(piece);
-            const paddedBbox = [b[0] - 0.35, b[1] - 0.35, b[2] + 0.35, b[3] + 0.35];
-            const { spearheadPt, originPt } = findAdvanceSpearhead(piece, indexedBaselineLines, paddedBbox);
-            anchorPt = spearheadPt;
-
-            if (anchorPt && originPt && turf.distance(originPt, anchorPt, { units: "kilometers" }) > 0.02) {
-              bearing = turf.bearing(originPt, anchorPt);
-              const mid = turf.midpoint(originPt, anchorPt);
-              if (turf.booleanPointInPolygon(mid, piece)) {
-                anchorPt = mid;
-              }
-            }
-          } catch (_e) {}
-
-          if (!anchorPt) {
-            try {
-              anchorPt = turf.pointOnFeature(piece);
-            } catch (_e2) {}
-          }
-
-          if (anchorPt && anchorPt.geometry) {
-            allArrows.push({
-              type: "Feature",
-              geometry: anchorPt.geometry,
-              properties: {
-                side,
-                title: piece.properties.title,
-                bearing,
-                areaSqKm: piece.properties.areaSqKm,
-                verification: piece.properties.verification,
-                icon: side === "ru" ? "ru-advance-arrow" : "ua-advance-arrow"
-              }
-            });
-          }
-        }
-      }
-
-      const sources = [
-        { id: "recent-advances-ru", data: { type: "FeatureCollection", features: ruPolys } },
-        { id: "recent-advances-ua", data: { type: "FeatureCollection", features: uaPolys } },
-        { id: "recent-advances-arrows", data: { type: "FeatureCollection", features: allArrows } }
-      ];
-
-      for (const src of sources) {
-        if (!map.getSource(src.id)) {
-          map.addSource(src.id, { type: "geojson", data: src.data });
-        } else {
-          map.getSource(src.id).setData(src.data);
-        }
-      }
-
-      const beforeId = findFirstSymbolLayerId();
-
-      if (!map.getLayer("recent-advances-ru-fill")) {
-        map.addLayer(
-          {
-            id: "recent-advances-ru-fill",
-            type: "fill",
-            source: "recent-advances-ru",
-            paint: {
-              "fill-color": COLORS.ruAdvanceFill,
-              "fill-opacity": COLORS.advanceOpacity
-            }
-          },
-          beforeId
-        );
-        map.addLayer(
-          {
-            id: "recent-advances-ru-outline",
-            type: "line",
-            source: "recent-advances-ru",
-            paint: {
-              "line-color": COLORS.ruAdvanceLine,
-              "line-width": 2.2,
-              "line-opacity": 0.98
-            }
-          },
-          beforeId
-        );
-      }
-
-      if (!map.getLayer("recent-advances-ua-fill")) {
-        map.addLayer(
-          {
-            id: "recent-advances-ua-fill",
-            type: "fill",
-            source: "recent-advances-ua",
-            paint: {
-              "fill-color": COLORS.uaAdvanceFill,
-              "fill-opacity": COLORS.advanceOpacity
-            }
-          },
-          beforeId
-        );
-        map.addLayer(
-          {
-            id: "recent-advances-ua-outline",
-            type: "line",
-            source: "recent-advances-ua",
-            paint: {
-              "line-color": COLORS.uaAdvanceLine,
-              "line-width": 2.2,
-              "line-opacity": 0.98
-            }
-          },
-          beforeId
-        );
-      }
-
-      if (!map.getLayer("recent-advances-arrows")) {
-        map.addLayer({
-          id: "recent-advances-arrows",
-          type: "symbol",
-          source: "recent-advances-arrows",
-          minzoom: 4.0,
-          layout: {
-            "icon-image": ["get", "icon"],
-            "icon-rotate": ["get", "bearing"],
-            "icon-rotation-alignment": "map",
-            "icon-allow-overlap": true,
-            "icon-ignore-placement": true,
-            "icon-size": [
-              "interpolate",
-              ["linear"],
-              ["zoom"],
-              5, 0.30,
-              7, 0.44,
-              9, 0.62,
-              12, 0.85
-            ]
-          },
-          paint: {
-            "icon-opacity": 0.96
-          }
-        });
-      }
-
-      const ruTotalKm2 = ruPolys.reduce((sum, f) => sum + (f.properties?.areaSqKm || 0), 0);
-      const uaTotalKm2 = uaPolys.reduce((sum, f) => sum + (f.properties?.areaSqKm || 0), 0);
-
-      return {
-        hasBaseline: Boolean((baselineObj && baselineObj.fc) || (secondaryObj && secondaryObj.baselineFc)),
-        hasIswSecondary: Boolean(secondaryObj && secondaryObj.latestFc),
-        ruPockets: ruPolys.length,
-        uaPockets: uaPolys.length,
-        ruTotalKm2: ruTotalKm2.toFixed(2),
-        uaTotalKm2: uaTotalKm2.toFixed(2)
-      };
-    }
-
-    function addDeepStateFrontlines(fc, sourceHint) {
-      const occupiedFeatures = [];
-      const contestedFeatures = [];
-
-      for (const feat of fc.features) {
-        if (!feat || !feat.geometry) continue;
-        const geomType = feat.geometry.type;
-        if (geomType !== "Polygon" && geomType !== "MultiPolygon") continue;
-
-        const category = classifyFrontlineFeature(feat.properties || {}, sourceHint);
-        if (category === "liberated" || category === "ignore") continue;
-
-        const clippedParts = clipFeatureToUkraine(feat, false);
-        for (const part of clippedParts) {
-          if (category === "contested") {
-            contestedFeatures.push(part);
-          } else {
-            occupiedFeatures.push(part);
-          }
-        }
-      }
-
-      const layerSpecs = [
-        {
-          id: "deepstate-occupied",
-          features: occupiedFeatures,
-          fillColor: COLORS.occupied,
-          fillOpacity: COLORS.occupiedOpacity,
-          lineColor: COLORS.occupiedLine,
-          lineWidth: 1.3
-        },
-        {
-          id: "deepstate-contested",
-          features: contestedFeatures,
-          fillColor: COLORS.contested,
-          fillOpacity: COLORS.contestedOpacity,
-          lineColor: COLORS.contestedLine,
-          lineWidth: 1.3
-        }
-      ];
-
-      const beforeId = findFirstSymbolLayerId();
-
-      for (const spec of layerSpecs) {
-        const data = { type: "FeatureCollection", features: spec.features };
-        if (!map.getSource(spec.id)) {
-          map.addSource(spec.id, { type: "geojson", data });
-        } else {
-          map.getSource(spec.id).setData(data);
-        }
-
-        if (!map.getLayer(`${spec.id}-fill`)) {
-          map.addLayer(
-            {
-              id: `${spec.id}-fill`,
-              type: "fill",
-              source: spec.id,
-              paint: {
-                "fill-color": spec.fillColor,
-                "fill-opacity": spec.fillOpacity
-              }
-            },
-            beforeId
-          );
-        }
-
-        if (!map.getLayer(`${spec.id}-outline`)) {
-          map.addLayer(
-            {
-              id: `${spec.id}-outline`,
-              type: "line",
-              source: spec.id,
-              paint: {
-                "line-color": spec.lineColor,
-                "line-width": spec.lineWidth,
-                "line-opacity": 0.85
-              }
-            },
-            beforeId
-          );
-        }
-      }
-
-      if (map.getLayer("crimea-fill")) {
-        map.moveLayer("crimea-fill", beforeId);
-      }
-    }
-
-    function moveLabelsAndArrowsToTop() {
-      const style = map.getStyle();
-      if (!style || !Array.isArray(style.layers)) return;
-
-      for (const layer of style.layers) {
-        if (layer.type === "symbol" && map.getLayer(layer.id)) {
-          map.moveLayer(layer.id);
-        }
-      }
-      if (map.getLayer("recent-advances-arrows")) {
-        map.moveLayer("recent-advances-arrows");
-      }
-    }
-
-    function bindAdvancePopups() {
-      const interactiveLayers = [
-        "recent-advances-ru-fill",
-        "recent-advances-ua-fill",
-        "recent-advances-arrows"
-      ];
-
-      for (const layerId of interactiveLayers) {
-        map.on("mouseenter", layerId, () => {
-          map.getCanvas().style.cursor = "pointer";
-        });
-        map.on("mouseleave", layerId, () => {
-          map.getCanvas().style.cursor = "";
-        });
-        map.on("click", layerId, (e) => {
-          const feat = e.features && e.features[0];
-          if (!feat || !feat.properties) return;
-          const { title, areaSqKm, verification, side } = feat.properties;
-          const accent = side === "ua" ? "#1e3a8a" : "#7f1d1d";
-
-          new maplibregl.Popup({ closeButton: true, maxWidth: "280px" })
-            .setLngLat(e.lngLat)
-            .setHTML(
-              `<div style="font-size:12px;line-height:1.4;">` +
-              `<strong style="color:${accent};">${title || "7-Day Territorial Advance"}</strong><br/>` +
-              `<strong>Area:</strong> +${areaSqKm} km²<br/>` +
-              `<strong>Source:</strong> ${verification || "DeepStateMap + ISW"}` +
-              `</div>`
-            )
-            .addTo(map);
-        });
-      }
-    }
-
-    async function refreshDeepStateLayers() {
-      syncNowBtn.disabled = true;
-      setStatus("Syncing DeepStateMap & corroborating 7-day advances...", "#2563eb");
-
-      try {
-        const { latest, baseline, secondary } = await loadAllFrontlineSources();
-        addDeepStateFrontlines(latest.fc, latest.sourceHint);
-        const advStats = await renderAdvancesAsync(latest.fc, latest.sourceHint, baseline, secondary);
-
-        moveLabelsAndArrowsToTop();
-
-        const syncTimeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        const latestDateStr = latest.updatedAt ? latest.updatedAt : "Latest";
-        const baselineLabel = baseline?.dateLabel || secondary?.baselineDateLabel;
-        const baselineDateStr = baselineLabel ? ` vs ${baselineLabel}` : "";
-        const secondaryBadge = advStats.hasIswSecondary ? " + ISW" : "";
-
-        frontlineSourceNoteEl.innerHTML =
-          `<strong>Primary:</strong> ${latest.sourceLabel} (${latestDateStr}${baselineDateStr})${secondaryBadge}<br/>` +
-          `<strong>7d Advances (≥0.05 km²):</strong> RU +${advStats.ruTotalKm2} km² (${advStats.ruPockets}) · UA +${advStats.uaTotalKm2} km² (${advStats.uaPockets})`;
-
-        if (advStats.hasBaseline) {
-          setStatus(
-            `Synced at ${syncTimeStr} (${advStats.ruPockets + advStats.uaPockets} advances \u2265 0.05 km\u00B2 active).`,
-            "#16a34a"
-          );
-        } else {
-          setStatus(`Synced live frontline at ${syncTimeStr}, but 7-day baseline was unreachable.`, "#d97706");
-        }
-      } catch (err) {
-        console.error("Frontline sync error:", err);
-        frontlineSourceNoteEl.textContent = `Frontline sync error: ${err.message}`;
-        setStatus(`Sync error: ${err.message}`, "#d97706");
-      } finally {
-        syncNowBtn.disabled = false;
-      }
-    }
-
-    syncNowBtn.addEventListener("click", () => {
-      refreshDeepStateLayers();
-    });
-
-    map.on("load", async () => {
-      try {
-        registerAdvanceArrowIcons();
-        removeMaritimeBoundaries();
-        improveLabels();
-        setStatus("Applying boundaries & syncing frontline...", "#2563eb");
-
-        const [countriesResult, oblastResult] = await Promise.allSettled([
-          initialBoundaryPromises.countries,
-          initialBoundaryPromises.oblasts
-        ]);
-
-        if (countriesResult.status === "fulfilled") {
-          addCountries(countriesResult.value);
-        } else {
-          throw countriesResult.reason;
-        }
-
-        if (oblastResult.status === "fulfilled") {
-          addOblasts(oblastResult.value);
-        } else {
-          console.warn("Oblast layer failed:", oblastResult.reason);
-        }
-
-        enhanceTownRoadsAndBorders();
-        moveLabelsAndArrowsToTop();
-        bindAdvancePopups();
-
-        await refreshDeepStateLayers();
-
-        setInterval(() => {
-          refreshDeepStateLayers();
-        }, AUTO_REFRESH_MS);
-      } catch (countryErr) {
-        console.error("Failed to initialize map layers:", countryErr);
-        setStatus(`Map data error: ${countryErr.message}`, "#dc2626");
-      }
-    });
-  </script>
-</body>
-</html>
