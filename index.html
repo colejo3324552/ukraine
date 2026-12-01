@@ -270,7 +270,6 @@
     const AUTO_REFRESH_MS = 15 * 60 * 1000;
 
     // Active combat zone bounding box [minLon, minLat, maxLon, maxLat] for fast Turf diffing
-    // (excludes static Crimea peninsula coastline vertices that freeze browser boolean ops)
     const FRONTLINE_DIFF_BBOX = [31.5, 46.15, 40.6, 51.8];
 
     const COLORS = {
@@ -294,6 +293,9 @@
       contestedOpacity: 0.40,
       advanceOpacity: 0.82
     };
+
+    // Stores Ukraine's sovereign boundary polygon to clip out DeepState polygons/arrows inside Russia
+    let ukraineBoundaryFeature = null;
 
     const statusMessageEl = document.getElementById("status-message");
     const statusDotEl = document.getElementById("status-dot");
@@ -415,7 +417,7 @@
       }
     }
 
-    function getCountryColor(props = {}) {
+    function isUkraineCountryProps(props = {}) {
       const isoCandidates = [
         props["ISO3166-1-Alpha-3"],
         props.ISO_A3,
@@ -432,9 +434,29 @@
         props.admin
       ].map(normalizeStr);
 
-      if (isoCandidates.includes("UKR") || nameCandidates.includes("ukraine")) {
+      return isoCandidates.includes("UKR") || nameCandidates.includes("ukraine");
+    }
+
+    function getCountryColor(props = {}) {
+      if (isUkraineCountryProps(props)) {
         return COLORS.ukraine;
       }
+
+      const isoCandidates = [
+        props["ISO3166-1-Alpha-3"],
+        props.ISO_A3,
+        props.ADM0_A3,
+        props.iso_a3,
+        props.adm0_a3
+      ].map((v) => (typeof v === "string" ? v.trim().toUpperCase() : ""));
+
+      const nameCandidates = [
+        props.name,
+        props.ADMIN,
+        props.NAME,
+        props.NAME_EN,
+        props.admin
+      ].map(normalizeStr);
 
       if (
         isoCandidates.includes("RUS") ||
@@ -738,8 +760,12 @@
     }
 
     function addCountries(geojson) {
+      const ukraineParts = [];
       const features = geojson.features.map((feat, idx) => {
         const props = feat.properties || {};
+        if (isUkraineCountryProps(props) && feat.geometry) {
+          ukraineParts.push(feat);
+        }
         return {
           ...feat,
           id: feat.id ?? idx,
@@ -749,6 +775,12 @@
           }
         };
       });
+
+      if (ukraineParts.length > 0 && typeof turf !== "undefined") {
+        ukraineBoundaryFeature = ukraineParts.length === 1
+          ? ukraineParts[0]
+          : fastBatchUnion(ukraineParts);
+      }
 
       if (map.getSource("custom-countries")) {
         map.getSource("custom-countries").setData({
@@ -857,6 +889,14 @@
         ukraineOblasts.push(feat);
         if (isCrimeaFeature(props)) {
           crimeaFeatures.push(feat);
+        }
+      }
+
+      // High-resolution union of all Ukrainian oblasts (including Crimea) for clipping DeepState polygons
+      if (ukraineOblasts.length > 0 && typeof turf !== "undefined") {
+        const highResUkraine = fastBatchUnion(ukraineOblasts);
+        if (highResUkraine) {
+          ukraineBoundaryFeature = highResUkraine;
         }
       }
 
@@ -1094,10 +1134,6 @@
       return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
     }
 
-    /**
-     * Extracts occupied polygons overlapping the active frontline zone and simplifies
-     * coastline micro-vertices so Turf boolean union/difference executes in <50ms.
-     */
     function extractFrontlineZonePolygons(fc, sourceHint) {
       const polygons = [];
       for (const feat of fc.features) {
@@ -1122,7 +1158,6 @@
             if (!poly.geometry || !poly.geometry.coordinates || poly.geometry.coordinates.length === 0) continue;
             const pBbox = turf.bbox(poly);
             if (!bboxesOverlap(pBbox, FRONTLINE_DIFF_BBOX)) continue;
-            // Skip static Crimea peninsula polygon (lat < 46.15 and lon < 36.7)
             if (pBbox[3] < 46.15 && pBbox[2] < 36.7 && pBbox[0] > 32.0) continue;
             polygons.push(poly);
           }
@@ -1131,9 +1166,6 @@
       return polygons;
     }
 
-    /**
-     * Merges polygons in a single Turf v7 batch call (fast O(N log N)) with safe fallback.
-     */
     function fastBatchUnion(polys) {
       if (!polys || polys.length === 0) return null;
       if (polys.length === 1) return polys[0];
@@ -1153,9 +1185,30 @@
     }
 
     /**
-     * Pre-indexes boundary LineStrings with their bounding boxes so nearest-frontline
-     * queries only test local segments within ~0.3 deg of an advance pocket.
+     * Clips a Polygon/MultiPolygon feature strictly to Ukraine's sovereign borders
+     * so DeepState polygons and built-in arrow shapes inside Russian territory
+     * (e.g., Kursk/Belgorod) do not create extra overlapping red on top of Russia.
      */
+    function clipFeatureToUkraine(feat) {
+      if (!ukraineBoundaryFeature || !feat || typeof turf === "undefined") return [feat];
+      try {
+        const clipped = turf.intersect(turf.featureCollection([feat, ukraineBoundaryFeature]));
+        if (!clipped) return [];
+        const parts = turf.flatten(clipped).features;
+        return parts.map((p) => ({
+          ...p,
+          properties: { ...(feat.properties || {}) }
+        }));
+      } catch (_err) {
+        try {
+          const pt = turf.pointOnFeature(feat);
+          return turf.booleanPointInPolygon(pt, ukraineBoundaryFeature) ? [feat] : [];
+        } catch (_e2) {
+          return [feat];
+        }
+      }
+    }
+
     function buildIndexedBoundaryLines(unionGeom) {
       if (!unionGeom) return [];
       const indexed = [];
@@ -1450,10 +1503,15 @@
         const category = classifyDeepStateFeature(feat.properties || {}, sourceHint);
         if (category === "liberated") continue;
 
-        if (category === "contested") {
-          contestedFeatures.push(feat);
-        } else {
-          occupiedFeatures.push(feat);
+        // Clip DeepState's occupied & contested polygons (and its polygon-shaped arrows)
+        // strictly to Ukraine's borders so they don't stack extra red on top of Russia.
+        const clippedParts = clipFeatureToUkraine(feat);
+        for (const part of clippedParts) {
+          if (category === "contested") {
+            contestedFeatures.push(part);
+          } else {
+            occupiedFeatures.push(part);
+          }
         }
       }
 
