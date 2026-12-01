@@ -177,7 +177,7 @@
       right: 54px;
       padding: 8px 12px;
       font-size: 12px;
-      max-width: 400px;
+      max-width: 420px;
     }
 
     #status-text {
@@ -249,7 +249,7 @@
       <span>Town, municipal & district borders</span>
     </div>
     <div class="legend-note" id="frontline-source-note">
-      Frontline polygons: loading from DeepStateMap.Live (with GitHub mirror fallback)...
+      Frontline polygons: loading from DeepStateMap.Live...
     </div>
   </div>
 
@@ -260,16 +260,18 @@
     const COUNTRIES_GEOJSON_URL = "https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson";
     const OBLASTS_GEOJSON_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson";
 
-    // Primary DeepStateMap latest snapshot endpoint + GitHub daily mirror fallback
+    // Live DeepStateMap latest endpoint + direct raw GitHub daily mirrors (no REST API rate limits)
     const DEEPSTATE_DIRECT_URL = "https://deepstatemap.live/api/history/last";
-    const DEEPSTATE_GITHUB_TREE_URL = "https://api.github.com/repos/cyterat/deepstate-map-data/git/trees/main?recursive=1";
-    const DEEPSTATE_GITHUB_RAW_BASE = "https://raw.githubusercontent.com/cyterat/deepstate-map-data/main/";
+    const DEEPSTATE_RAW_MIRRORS = [
+      "https://raw.githubusercontent.com/cyterat/deepstate-map-data/main/data/",
+      "https://raw.githubusercontent.com/lazar-bit/deepstate-map-data-analytics/main/data/"
+    ];
 
     const LOOKBACK_DAYS = 7;
     const DAY_MS = 24 * 60 * 60 * 1000;
     const AUTO_REFRESH_MS = 15 * 60 * 1000;
 
-    // Active combat zone bounding box [minLon, minLat, maxLon, maxLat] for fast Turf diffing
+    // Active combat zone bounding box [minLon, minLat, maxLon, maxLat] covering Kharkiv, Donbas, Zaporizhzhia (Orikhiv/Huliaipole), and Kherson
     const FRONTLINE_DIFF_BBOX = [31.5, 46.15, 40.6, 51.8];
 
     const COLORS = {
@@ -291,7 +293,7 @@
       crimeaOpacity: 0.48,
       occupiedOpacity: 0.48,
       contestedOpacity: 0.40,
-      advanceOpacity: 0.82
+      advanceOpacity: 0.84
     };
 
     // Stores Ukraine's sovereign boundary polygon to clip out DeepState polygons/arrows inside Russia
@@ -373,6 +375,11 @@
       const d = new Date(ms);
       if (Number.isNaN(d.getTime())) return null;
       return d.toISOString().slice(0, 10);
+    }
+
+    function formatCompactDateUTC(ms) {
+      const iso = formatIsoDateFromMs(ms);
+      return iso ? iso.replace(/-/g, "") : null;
     }
 
     function createArrowIconImageData(fillColor, strokeColor) {
@@ -892,7 +899,6 @@
         }
       }
 
-      // High-resolution union of all Ukrainian oblasts (including Crimea) for clipping DeepState polygons
       if (ukraineOblasts.length > 0 && typeof turf !== "undefined") {
         const highResUkraine = fastBatchUnion(ukraineOblasts);
         if (highResUkraine) {
@@ -1029,6 +1035,9 @@
         fillHex === "#d32f2f" ||
         fillHex === "#c62828" ||
         fillHex === "#ff0000" ||
+        fillHex === "#8b0000" ||
+        fillHex === "#990000" ||
+        fillHex === "#b71c1c" ||
         sourceHint === "github-occupied-mirror"
       ) {
         return "occupied";
@@ -1037,14 +1046,43 @@
       return "occupied";
     }
 
+    /**
+     * Fetches a daily DeepStateMap GeoJSON snapshot directly from raw.githubusercontent.com
+     * for a specific UTC day offset (e.g., 7 days ago), trying multiple daily mirrors
+     * without hitting api.github.com's 60-req/hr rate limit or recursive tree truncation.
+     */
+    async function tryFetchRawMirrorSnapshotByDay(targetMs) {
+      const compactDate = formatCompactDateUTC(targetMs);
+      const isoDate = formatIsoDateFromMs(targetMs);
+      if (!compactDate || !isoDate) return null;
+
+      const fileName = `deepstatemap_data_${compactDate}.geojson`;
+      for (const baseUrl of DEEPSTATE_RAW_MIRRORS) {
+        try {
+          const fc = await loadGeoJSON(baseUrl + fileName, `Mirror ${isoDate}`);
+          return {
+            fc,
+            dateLabel: isoDate,
+            timestampMs: targetMs,
+            fileName,
+            sourceHint: "github-occupied-mirror"
+          };
+        } catch (_err) {
+          // Try next mirror
+        }
+      }
+      return null;
+    }
+
     async function loadLatestAnd7DayBaseline() {
       let latestResult = null;
       let baselineResult = null;
 
+      // 1. Fetch the live snapshot from DeepStateMap (/api/history/last)
       try {
         const directPayload = await fetchJSON(DEEPSTATE_DIRECT_URL, "DeepStateMap direct API");
         const { fc, updatedAt } = extractDeepStateFeatureCollection(directPayload);
-        const parsedMs = parseSafeTimestampMs(updatedAt);
+        const parsedMs = parseSafeTimestampMs(updatedAt) || Date.now();
         latestResult = {
           fc,
           sourceLabel: "DeepStateMap.Live (/api/history/last)",
@@ -1053,78 +1091,41 @@
           timestampMs: parsedMs
         };
       } catch (directErr) {
-        console.warn("Direct DeepStateMap API failed, trying GitHub mirror:", directErr);
+        console.warn("Direct DeepStateMap API failed, probing raw GitHub daily mirrors:", directErr);
       }
 
-      try {
-        const treeData = await fetchJSON(DEEPSTATE_GITHUB_TREE_URL, "DeepState GitHub tree");
-        if (treeData && Array.isArray(treeData.tree)) {
-          const geojsonFiles = treeData.tree
-            .filter((item) => item.type === "blob" && /^data\/deepstatemap_data_\d{8}\.geojson$/i.test(item.path))
-            .map((item) => {
-              const m = item.path.match(/(\d{4})(\d{2})(\d{2})/);
-              const isoDate = m ? `${m[1]}-${m[2]}-${m[3]}` : "";
-              return {
-                path: item.path,
-                isoDate,
-                timestamp: isoDate ? Date.parse(`${isoDate}T00:00:00Z`) : 0
-              };
-            })
-            .sort((a, b) => a.timestamp - b.timestamp);
-
-          if (geojsonFiles.length > 0) {
-            const newestEntry = geojsonFiles[geojsonFiles.length - 1];
-
-            if (!latestResult) {
-              const mirrorFC = await loadGeoJSON(
-                DEEPSTATE_GITHUB_RAW_BASE + newestEntry.path,
-                "DeepState GitHub snapshot"
-              );
-              latestResult = {
-                fc: mirrorFC,
-                sourceLabel: `cyterat/deepstate-map-data (${newestEntry.path.replace("data/", "")})`,
-                sourceHint: "github-occupied-mirror",
-                updatedAt: newestEntry.isoDate,
-                timestampMs: newestEntry.timestamp
-              };
-            }
-
-            const refMs = latestResult.timestampMs || newestEntry.timestamp;
-            const targetMs = refMs - LOOKBACK_DAYS * DAY_MS;
-
-            let bestBaseline = null;
-            let minDiff = Infinity;
-            for (const f of geojsonFiles) {
-              if (f.timestamp >= refMs - 12 * 3600 * 1000) continue;
-              const diff = Math.abs(f.timestamp - targetMs);
-              if (diff < minDiff) {
-                minDiff = diff;
-                bestBaseline = f;
-              }
-            }
-
-            if (bestBaseline) {
-              const baselineFC = await loadGeoJSON(
-                DEEPSTATE_GITHUB_RAW_BASE + bestBaseline.path,
-                `DeepState 7d baseline (${bestBaseline.isoDate})`
-              );
-              baselineResult = {
-                fc: baselineFC,
-                dateLabel: bestBaseline.isoDate,
-                sourceHint: "github-occupied-mirror"
-              };
-            }
+      // 2. If direct API failed, probe today and the last 5 days directly on raw.githubusercontent.com
+      const nowMs = Date.now();
+      if (!latestResult) {
+        for (let d = 0; d <= 5; d++) {
+          const snap = await tryFetchRawMirrorSnapshotByDay(nowMs - d * DAY_MS);
+          if (snap) {
+            latestResult = {
+              fc: snap.fc,
+              sourceLabel: `DeepState Daily Mirror (${snap.fileName})`,
+              sourceHint: snap.sourceHint,
+              updatedAt: snap.dateLabel,
+              timestampMs: snap.timestampMs
+            };
+            break;
           }
-        }
-      } catch (archiveErr) {
-        console.warn("GitHub archive fetch error:", archiveErr);
-        if (!latestResult) {
-          throw archiveErr;
         }
       }
 
       if (!latestResult) {
-        throw new Error("No DeepStateMap data available from live API or GitHub mirror.");
+        throw new Error("No DeepStateMap data available from live API or GitHub mirrors.");
+      }
+
+      // 3. Fetch the 7-day baseline directly from raw.githubusercontent.com
+      // Probe exact D-7 first, then nearby days (D-8, D-6, D-9, D-10, D-5) in case a daily cron skipped a day
+      const refMs = latestResult.timestampMs || nowMs;
+      const dayOffsets = [7, 8, 6, 9, 10, 5, 11];
+      for (const offset of dayOffsets) {
+        const snap = await tryFetchRawMirrorSnapshotByDay(refMs - offset * DAY_MS);
+        if (snap) {
+          baselineResult = snap;
+          break;
+        }
       }
 
       return { latest: latestResult, baseline: baselineResult };
@@ -1134,6 +1135,10 @@
       return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
     }
 
+    /**
+     * Extracts valid, non-self-intersecting occupied polygons in the active frontline zone
+     * using unkinkPolygon + coordinate truncation so Turf boolean ops never throw TopologyException.
+     */
     function extractFrontlineZonePolygons(fc, sourceHint) {
       const polygons = [];
       for (const feat of fc.features) {
@@ -1148,18 +1153,27 @@
         if (!bboxesOverlap(bbox, FRONTLINE_DIFF_BBOX)) continue;
 
         try {
-          const simplified = turf.simplify(feat, {
-            tolerance: 0.0004,
-            highQuality: false,
-            mutate: false
-          });
-          const flat = turf.flatten(simplified);
+          const truncated = turf.cleanCoords(turf.truncate(feat, { precision: 5, coordinates: 2 }));
+          const flat = turf.flatten(truncated);
           for (const poly of flat.features) {
             if (!poly.geometry || !poly.geometry.coordinates || poly.geometry.coordinates.length === 0) continue;
             const pBbox = turf.bbox(poly);
             if (!bboxesOverlap(pBbox, FRONTLINE_DIFF_BBOX)) continue;
+            // Skip static Crimea peninsula polygon (lat < 46.15 and lon < 36.7)
             if (pBbox[3] < 46.15 && pBbox[2] < 36.7 && pBbox[0] > 32.0) continue;
-            polygons.push(poly);
+
+            try {
+              const unkinked = turf.unkinkPolygon(poly);
+              for (const simplePoly of unkinked.features) {
+                if (turf.area(simplePoly) > 500) {
+                  polygons.push(simplePoly);
+                }
+              }
+            } catch (_unkinkErr) {
+              if (turf.area(poly) > 500) {
+                polygons.push(poly);
+              }
+            }
           }
         } catch (_e) {}
       }
@@ -1178,7 +1192,13 @@
           try {
             const merged = turf.union(turf.featureCollection([acc, polys[i]]));
             if (merged) acc = merged;
-          } catch (_e) {}
+          } catch (_e) {
+            try {
+              const healed = turf.buffer(polys[i], 0.0005, { units: "kilometers" });
+              const merged = turf.union(turf.featureCollection([acc, healed]));
+              if (merged) acc = merged;
+            } catch (_e2) {}
+          }
         }
         return acc;
       }
@@ -1259,7 +1279,7 @@
       try {
         const bbox = turf.bbox(piece);
         const widthKm = turf.distance([bbox[0], bbox[1]], [bbox[2], bbox[1]], { units: "kilometers" });
-        const cellSideKm = Math.max(0.25, Math.min(2.0, widthKm / 6));
+        const cellSideKm = Math.max(0.15, Math.min(1.5, widthKm / 6));
         const grid = turf.pointGrid(bbox, cellSideKm, { units: "kilometers", mask: piece });
         for (let i = 0; i < grid.features.length && i < 40; i++) {
           candidates.push(grid.features[i]);
@@ -1282,28 +1302,38 @@
       return { spearheadPt: bestPoint, originPt: bestOrigin };
     }
 
-    function computeAdvanceSector(minuendUnion, subtrahendUnion, indexedBaselineLines, side) {
+    function computeAdvanceSector(minuendPolys, minuendUnion, subtrahendUnion, indexedBaselineLines, side) {
       const advancePolys = [];
       const arrowPoints = [];
-      if (!minuendUnion || !subtrahendUnion || typeof turf === "undefined") {
+      if (!subtrahendUnion || typeof turf === "undefined") {
         return { advancePolys, arrowPoints };
       }
 
-      let diffResult = null;
-      try {
-        diffResult = turf.difference(turf.featureCollection([minuendUnion, subtrahendUnion]));
-      } catch (err) {
-        console.warn(`Turf difference error for ${side}:`, err);
-        return { advancePolys, arrowPoints };
+      // Try fast whole-union difference first; if TopologyException occurs, diff polygon-by-polygon
+      let diffFeatures = [];
+      if (minuendUnion) {
+        try {
+          const diffResult = turf.difference(turf.featureCollection([minuendUnion, subtrahendUnion]));
+          if (diffResult) {
+            diffFeatures = turf.flatten(diffResult).features;
+          }
+        } catch (_wholeErr) {
+          for (const poly of minuendPolys) {
+            try {
+              const partDiff = turf.difference(turf.featureCollection([poly, subtrahendUnion]));
+              if (partDiff) {
+                diffFeatures.push(...turf.flatten(partDiff).features);
+              }
+            } catch (_partErr) {}
+          }
+        }
       }
 
-      if (!diffResult) return { advancePolys, arrowPoints };
-
-      const pieces = turf.flatten(diffResult).features;
-      for (const piece of pieces) {
+      for (const piece of diffFeatures) {
         if (!piece || !piece.geometry) continue;
         const areaSqKm = turf.area(piece) / 1_000_000;
-        if (areaSqKm < 0.12) continue;
+        // Include tactical advances >= 0.03 km² (e.g. village & treeline gains near Orikhiv)
+        if (areaSqKm < 0.03) continue;
 
         piece.properties = {
           side,
@@ -1320,7 +1350,7 @@
           let bearing = side === "ru" ? 270 : 90;
           let anchorPt = spearheadPt;
 
-          if (originPt && turf.distance(originPt, spearheadPt, { units: "kilometers" }) > 0.03) {
+          if (originPt && turf.distance(originPt, spearheadPt, { units: "kilometers" }) > 0.02) {
             bearing = turf.bearing(originPt, spearheadPt);
             const mid = turf.midpoint(originPt, spearheadPt);
             if (turf.booleanPointInPolygon(mid, piece)) {
@@ -1362,6 +1392,7 @@
         const indexedBaselineLines = buildIndexedBoundaryLines(baselineUnion);
 
         const ruResult = computeAdvanceSector(
+          latestOccupiedPolys,
           latestUnion,
           baselineUnion,
           indexedBaselineLines,
@@ -1370,6 +1401,7 @@
         ruPolys = ruResult.advancePolys;
 
         const uaResult = computeAdvanceSector(
+          baselineOccupiedPolys,
           baselineUnion,
           latestUnion,
           indexedBaselineLines,
@@ -1484,10 +1516,11 @@
       const uaTotalKm2 = uaPolys.reduce((sum, f) => sum + (f.properties?.areaSqKm || 0), 0);
 
       return {
+        hasBaseline: Boolean(baselineObj && baselineObj.fc),
         ruPockets: ruPolys.length,
         uaPockets: uaPolys.length,
-        ruTotalKm2: ruTotalKm2.toFixed(1),
-        uaTotalKm2: uaTotalKm2.toFixed(1)
+        ruTotalKm2: ruTotalKm2.toFixed(2),
+        uaTotalKm2: uaTotalKm2.toFixed(2)
       };
     }
 
@@ -1615,13 +1648,17 @@
 
         const syncTimeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         const latestDateStr = latest.updatedAt ? `Snapshot: ${latest.updatedAt}` : "Latest snapshot";
-        const baselineDateStr = baseline ? ` vs ${baseline.dateLabel}` : "";
+        const baselineDateStr = baseline ? ` vs ${baseline.dateLabel}` : " (7d archive unavailable)";
 
         frontlineSourceNoteEl.innerHTML =
           `<strong>Source:</strong> ${latest.sourceLabel} (${latestDateStr}${baselineDateStr})<br/>` +
           `<strong>7-Day Advances:</strong> RU +${advStats.ruTotalKm2} km² (${advStats.ruPockets} sectors) · UA +${advStats.uaTotalKm2} km² (${advStats.uaPockets} sectors)`;
 
-        setStatus(`DeepState synced at ${syncTimeStr} (7-day advances active).`, "#16a34a");
+        if (advStats.hasBaseline) {
+          setStatus(`Synced at ${syncTimeStr} (${latest.updatedAt} vs ${baseline.dateLabel}).`, "#16a34a");
+        } else {
+          setStatus(`Synced live frontline at ${syncTimeStr}, but 7-day archive snapshot was unreachable.`, "#d97706");
+        }
       } catch (err) {
         console.error("DeepStateMap sync error:", err);
         frontlineSourceNoteEl.textContent = `DeepStateMap error: ${err.message}`;
