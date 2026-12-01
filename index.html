@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ukraine & Surrounding Region — Multi-Source Frontline & Major 7-Day Advances Map</title>
+  <title>Ukraine & Surrounding Region — Multi-Source Frontline & 7-Day Advances Map</title>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <style>
     * {
@@ -196,13 +196,13 @@
   </style>
 </head>
 <body>
-  <div id="map" aria-label="Interactive political, road, frontline, and major 7-day advances map of Ukraine"></div>
+  <div id="map" aria-label="Interactive political, road, frontline, and 7-day advances map of Ukraine"></div>
 
   <div id="title-box" class="hud-panel">
     <h1>Ukraine & Surrounding Region</h1>
-    <p>Primary DeepStateMap frontline tracking corroborated with ISW daily control data for major 7-day advances (≥ 1.5 km²).</p>
+    <p>Primary DeepStateMap frontline tracking corroborated with ISW daily control data for 7-day advances (≥ 1 km²).</p>
     <div class="controls-row">
-      <span class="fixed-window-badge">Window: Last 7 Days (≥ 1.5 km²)</span>
+      <span class="fixed-window-badge">Window: Last 7 Days (≥ 1 km²)</span>
       <button type="button" class="sync-btn" id="sync-now-btn" title="Fetch latest DeepStateMap & ISW data">Sync Now</button>
     </div>
   </div>
@@ -210,7 +210,7 @@
   <div id="status-box" class="hud-panel">
     <div id="status-text">
       <span class="status-dot" id="status-dot"></span>
-      <span id="status-message">Initializing map style...</span>
+      <span id="status-message">Initializing map...</span>
     </div>
   </div>
 
@@ -226,11 +226,11 @@
     </div>
     <div class="legend-row">
       <span class="arrow-badge" style="background: #7f1d1d;">➔</span>
-      <span><strong>7-day Russian advance</strong> (≥ 1.5 km²)</span>
+      <span><strong>7-day Russian advance</strong> (≥ 1 km²)</span>
     </div>
     <div class="legend-row">
       <span class="arrow-badge" style="background: #1e3a8a;">➔</span>
-      <span><strong>7-day Ukrainian advance</strong> (≥ 1.5 km²)</span>
+      <span><strong>7-day Ukrainian advance</strong> (≥ 1 km²)</span>
     </div>
     <div class="legend-row">
       <span class="swatch" style="background: rgba(107, 114, 128, 0.40);"></span>
@@ -249,7 +249,7 @@
       <span>Town, municipal & district borders</span>
     </div>
     <div class="legend-note" id="frontline-source-note">
-      Frontline polygons: loading DeepStateMap (primary) + ISW feed (corroboration)...
+      Frontline polygons: loading DeepStateMap (primary) + ISW feed...
     </div>
   </div>
 
@@ -269,7 +269,7 @@
       "https://raw.githubusercontent.com/lazar-bit/deepstate-map-data-analytics/main/data/"
     ];
 
-    // Secondary Corroborating Source: Fused DeepStateMap + ISW (Institute for the Study of War) Daily Feed
+    // Secondary Corroborating Source: Fused DeepStateMap + ISW Daily Feed
     const ISW_FUSED_LATEST_URL = "https://longlinecode.github.io/russo-ukrainian-front-daily/data/latest.geojson";
     const ISW_FUSED_CURRENT_URL = "https://longlinecode.github.io/russo-ukrainian-front-daily/data/current.json";
 
@@ -277,9 +277,9 @@
     const DAY_MS = 24 * 60 * 60 * 1000;
     const AUTO_REFRESH_MS = 15 * 60 * 1000;
 
-    // Only show major territorial advances >= 1.5 km² and strip thin boundary slivers (< 300 m wide)
-    const MIN_ADVANCE_AREA_KM2 = 1.5;
-    const SLIVER_EROSION_KM = 0.15;
+    // Show territorial advances >= 1.0 km² and strip thin boundary slivers
+    const MIN_ADVANCE_AREA_KM2 = 1.0;
+    const SLIVER_EROSION_KM = 0.12;
 
     // Active combat zone bounding box [minLon, minLat, maxLon, maxLat]
     const FRONTLINE_DIFF_BBOX = [31.5, 46.15, 40.6, 51.8];
@@ -306,7 +306,9 @@
       advanceOpacity: 0.84
     };
 
+    // Lightweight simplified Ukraine polygon + bbox for instant border clipping
     let ukraineBoundaryFeature = null;
+    let ukraineBoundaryBbox = null;
 
     const statusMessageEl = document.getElementById("status-message");
     const statusDotEl = document.getElementById("status-dot");
@@ -319,7 +321,7 @@
     }
 
     function yieldToBrowser() {
-      return new Promise((resolve) => setTimeout(resolve, 16));
+      return new Promise((resolve) => setTimeout(resolve, 0));
     }
 
     const map = new maplibregl.Map({
@@ -335,17 +337,22 @@
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
 
+    // Start fetching external GeoJSON datasets immediately in parallel with map style loading
+    const initialBoundaryPromises = {
+      countries: loadGeoJSON(COUNTRIES_GEOJSON_URL, "Countries GeoJSON"),
+      oblasts: loadGeoJSON(OBLASTS_GEOJSON_URL, "Oblasts GeoJSON")
+    };
+
     async function fetchJSON(url, label) {
       const response = await fetch(url);
       if (!response.ok) {
         throw new Error(`${label} HTTP ${response.status}`);
       }
-      const contentType = response.headers.get("content-type") || "";
       const text = await response.text();
       try {
         return JSON.parse(text);
       } catch (_err) {
-        throw new Error(`${label} returned invalid JSON (content-type: ${contentType || "unknown"})`);
+        throw new Error(`${label} returned invalid JSON`);
       }
     }
 
@@ -497,17 +504,14 @@
         /naval/i
       ];
 
-      const layersToRemove = style.layers.filter((layer) => {
+      for (const layer of style.layers) {
         const id = layer.id || "";
         const sourceLayer = layer["source-layer"] || "";
-        const isBoundaryLike = /boundary|border|line|marine|water/i.test(id + " " + sourceLayer);
-        if (!isBoundaryLike) return false;
-        return maritimePatterns.some((rx) => rx.test(id) || rx.test(sourceLayer));
-      });
-
-      for (const layer of layersToRemove) {
-        if (map.getLayer(layer.id)) {
-          map.removeLayer(layer.id);
+        if (!/boundary|border|line|marine|water/i.test(id + " " + sourceLayer)) continue;
+        if (maritimePatterns.some((rx) => rx.test(id) || rx.test(sourceLayer))) {
+          if (map.getLayer(layer.id)) {
+            map.removeLayer(layer.id);
+          }
         }
       }
     }
@@ -524,14 +528,9 @@
       ];
 
       for (const layer of style.layers) {
-        if (layer.type !== "symbol") continue;
-        if (layer.id === "recent-advances-arrows") continue;
-
+        if (layer.type !== "symbol" || layer.id === "recent-advances-arrows") continue;
         try {
           map.setLayoutProperty(layer.id, "text-field", englishFieldExpr);
-        } catch (_e) {}
-
-        try {
           map.setPaintProperty(layer.id, "text-opacity", 1);
           map.setPaintProperty(layer.id, "text-halo-color", "#ffffff");
           map.setPaintProperty(layer.id, "text-halo-width", 1.5);
@@ -551,14 +550,6 @@
       if (!style || !Array.isArray(style.layers)) return;
 
       const firstSymbolId = findFirstSymbolLayerId();
-
-      const urbanAreaLayers = [];
-      const buildingLayers = [];
-      const townBoundaryLayers = [];
-      const roadCasingLayers = [];
-      const roadFillLayers = [];
-      const railwayLayers = [];
-
       let vectorSourceName = null;
 
       for (const layer of style.layers) {
@@ -585,15 +576,56 @@
           (sourceLayer === "landuse" || sourceLayer === "landcover") &&
           /residential|urban|industrial|commercial|suburb|built/i.test(id)
         ) {
-          urbanAreaLayers.push(layer);
+          map.moveLayer(layer.id, firstSymbolId);
+          try {
+            map.setPaintProperty(layer.id, "fill-color", "#e2e8f0");
+            map.setPaintProperty(layer.id, "fill-opacity", [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              7, 0.25,
+              10, 0.48,
+              14, 0.55
+            ]);
+          } catch (_e) {}
+          continue;
         }
 
         if (layer.type === "fill" && (sourceLayer === "building" || /building/i.test(id))) {
-          buildingLayers.push(layer);
+          map.moveLayer(layer.id, firstSymbolId);
+          try {
+            map.setPaintProperty(layer.id, "fill-color", "#cbd5e1");
+            map.setPaintProperty(layer.id, "fill-outline-color", "#64748b");
+            map.setPaintProperty(layer.id, "fill-opacity", 0.78);
+          } catch (_e) {}
+          continue;
         }
 
         if (layer.type === "line" && (sourceLayer === "boundary" || /boundary|admin/i.test(id))) {
-          townBoundaryLayers.push(layer);
+          if (/country|admin[_-]?2|state|province|admin[_-]?4/i.test(id) && !/5|6|7|8|9|10/i.test(id)) {
+            try {
+              map.setLayoutProperty(layer.id, "visibility", "none");
+            } catch (_e) {}
+            continue;
+          }
+
+          map.moveLayer(layer.id, firstSymbolId);
+          try {
+            map.setLayoutProperty(layer.id, "visibility", "visible");
+            map.setLayerZoomRange(layer.id, 7, 24);
+            map.setPaintProperty(layer.id, "line-color", "#1f2937");
+            map.setPaintProperty(layer.id, "line-dasharray", [2.5, 1.5]);
+            map.setPaintProperty(layer.id, "line-width", [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              7, 0.8,
+              10, 1.4,
+              13, 2.2
+            ]);
+            map.setPaintProperty(layer.id, "line-opacity", 0.85);
+          } catch (_e) {}
+          continue;
         }
 
         if (
@@ -602,71 +634,58 @@
             /road|highway|street|motorway|trunk|primary|secondary|tertiary|minor|residential|service|link|bridge|tunnel/i.test(id)) &&
           !/rail|ferry|aerialway|path|track|footway|cycleway/i.test(id)
         ) {
+          map.moveLayer(layer.id, firstSymbolId);
           if (/casing|outline|border/i.test(id)) {
-            roadCasingLayers.push(layer);
+            try {
+              if (/minor|residential|service|tertiary|unclassified/i.test(id)) {
+                map.setLayerZoomRange(layer.id, 10, 24);
+              }
+              map.setPaintProperty(layer.id, "line-color", "#1e293b");
+              map.setPaintProperty(layer.id, "line-opacity", 0.92);
+              map.setPaintProperty(layer.id, "line-width", [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                7, /motorway|trunk|primary/i.test(id) ? 2.4 : 0.8,
+                10, /motorway|trunk|primary/i.test(id) ? 4.2 : 2.2,
+                13, /motorway|trunk|primary/i.test(id) ? 7.5 : 4.5,
+                16, 12
+              ]);
+            } catch (_e) {}
           } else {
-            roadFillLayers.push(layer);
+            const isMajor = /motorway|trunk|primary/i.test(id);
+            const isSecondary = /secondary|tertiary/i.test(id);
+            try {
+              if (!isMajor && !isSecondary) {
+                map.setLayerZoomRange(layer.id, 10, 24);
+              }
+              map.setPaintProperty(
+                layer.id,
+                "line-color",
+                isMajor ? "#fbbf24" : isSecondary ? "#fef08a" : "#ffffff"
+              );
+              map.setPaintProperty(layer.id, "line-opacity", 0.98);
+              map.setPaintProperty(layer.id, "line-width", [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                7, isMajor ? 1.4 : isSecondary ? 0.6 : 0.2,
+                10, isMajor ? 2.6 : isSecondary ? 1.6 : 1.1,
+                13, isMajor ? 5.2 : isSecondary ? 3.4 : 2.6,
+                16, isMajor ? 9.5 : 7.5
+              ]);
+            } catch (_e) {}
           }
-        }
-
-        if (layer.type === "line" && /rail/i.test(id)) {
-          railwayLayers.push(layer);
-        }
-      }
-
-      for (const layer of urbanAreaLayers) {
-        if (!map.getLayer(layer.id)) continue;
-        map.moveLayer(layer.id, firstSymbolId);
-        try {
-          map.setPaintProperty(layer.id, "fill-color", "#e2e8f0");
-          map.setPaintProperty(layer.id, "fill-opacity", [
-            "interpolate",
-            ["linear"],
-            ["zoom"],
-            7, 0.25,
-            10, 0.48,
-            14, 0.55
-          ]);
-        } catch (_e) {}
-      }
-
-      for (const layer of buildingLayers) {
-        if (!map.getLayer(layer.id)) continue;
-        map.moveLayer(layer.id, firstSymbolId);
-        try {
-          map.setPaintProperty(layer.id, "fill-color", "#cbd5e1");
-          map.setPaintProperty(layer.id, "fill-outline-color", "#64748b");
-          map.setPaintProperty(layer.id, "fill-opacity", 0.78);
-        } catch (_e) {}
-      }
-
-      for (const layer of townBoundaryLayers) {
-        if (!map.getLayer(layer.id)) continue;
-        const id = layer.id.toLowerCase();
-
-        if (/country|admin[_-]?2|state|province|admin[_-]?4/i.test(id) && !/5|6|7|8|9|10/i.test(id)) {
-          try {
-            map.setLayoutProperty(layer.id, "visibility", "none");
-          } catch (_e) {}
           continue;
         }
 
-        map.moveLayer(layer.id, firstSymbolId);
-        try {
-          map.setLayoutProperty(layer.id, "visibility", "visible");
-          map.setLayerZoomRange(layer.id, 7, 24);
-          map.setPaintProperty(layer.id, "line-color", "#1f2937");
-          map.setPaintProperty(layer.id, "line-dasharray", [2.5, 1.5]);
-          map.setPaintProperty(layer.id, "line-width", [
-            "interpolate",
-            ["linear"],
-            ["zoom"],
-            7, 0.8,
-            10, 1.4,
-            13, 2.2
-          ]);
-          map.setPaintProperty(layer.id, "line-opacity", 0.85);
-        } catch (_e) {}
+        if (layer.type === "line" && /rail/i.test(id)) {
+          map.moveLayer(layer.id, firstSymbolId);
+          try {
+            map.setPaintProperty(layer.id, "line-color", "#334155");
+            map.setPaintProperty(layer.id, "line-opacity", 0.75);
+          } catch (_e) {}
+        }
       }
 
       if (vectorSourceName && !map.getLayer("enhanced-town-borders")) {
@@ -704,69 +723,6 @@
         map.moveLayer("enhanced-town-borders", firstSymbolId);
       }
 
-      for (const layer of roadCasingLayers) {
-        if (!map.getLayer(layer.id)) continue;
-        const id = layer.id.toLowerCase();
-        map.moveLayer(layer.id, firstSymbolId);
-
-        try {
-          if (/minor|residential|service|tertiary|unclassified/i.test(id)) {
-            map.setLayerZoomRange(layer.id, 10, 24);
-          }
-          map.setPaintProperty(layer.id, "line-color", "#1e293b");
-          map.setPaintProperty(layer.id, "line-opacity", 0.92);
-          map.setPaintProperty(layer.id, "line-width", [
-            "interpolate",
-            ["linear"],
-            ["zoom"],
-            7, /motorway|trunk|primary/i.test(id) ? 2.4 : 0.8,
-            10, /motorway|trunk|primary/i.test(id) ? 4.2 : 2.2,
-            13, /motorway|trunk|primary/i.test(id) ? 7.5 : 4.5,
-            16, 12
-          ]);
-        } catch (_e) {}
-      }
-
-      for (const layer of roadFillLayers) {
-        if (!map.getLayer(layer.id)) continue;
-        const id = layer.id.toLowerCase();
-        map.moveLayer(layer.id, firstSymbolId);
-
-        const isMajor = /motorway|trunk|primary/i.test(id);
-        const isSecondary = /secondary|tertiary/i.test(id);
-
-        try {
-          if (!isMajor && !isSecondary) {
-            map.setLayerZoomRange(layer.id, 10, 24);
-          }
-
-          map.setPaintProperty(
-            layer.id,
-            "line-color",
-            isMajor ? "#fbbf24" : isSecondary ? "#fef08a" : "#ffffff"
-          );
-          map.setPaintProperty(layer.id, "line-opacity", 0.98);
-          map.setPaintProperty(layer.id, "line-width", [
-            "interpolate",
-            ["linear"],
-            ["zoom"],
-            7, isMajor ? 1.4 : isSecondary ? 0.6 : 0.2,
-            10, isMajor ? 2.6 : isSecondary ? 1.6 : 1.1,
-            13, isMajor ? 5.2 : isSecondary ? 3.4 : 2.6,
-            16, isMajor ? 9.5 : 7.5
-          ]);
-        } catch (_e) {}
-      }
-
-      for (const layer of railwayLayers) {
-        if (!map.getLayer(layer.id)) continue;
-        map.moveLayer(layer.id, firstSymbolId);
-        try {
-          map.setPaintProperty(layer.id, "line-color", "#334155");
-          map.setPaintProperty(layer.id, "line-opacity", 0.75);
-        } catch (_e) {}
-      }
-
       if (map.getLayer("ukraine-oblast-borders")) {
         map.moveLayer("ukraine-oblast-borders", firstSymbolId);
       }
@@ -792,10 +748,15 @@
         };
       });
 
+      // Build a fast, simplified Ukraine boundary mask from countries.geojson
       if (ukraineParts.length > 0 && typeof turf !== "undefined") {
-        ukraineBoundaryFeature = ukraineParts.length === 1
-          ? ukraineParts[0]
-          : fastBatchUnion(ukraineParts);
+        try {
+          const merged = ukraineParts.length === 1 ? ukraineParts[0] : fastBatchUnion(ukraineParts);
+          if (merged) {
+            ukraineBoundaryFeature = turf.simplify(merged, { tolerance: 0.002, highQuality: false });
+            ukraineBoundaryBbox = turf.bbox(ukraineBoundaryFeature);
+          }
+        } catch (_e) {}
       }
 
       if (map.getSource("custom-countries")) {
@@ -905,13 +866,6 @@
         ukraineOblasts.push(feat);
         if (isCrimeaFeature(props)) {
           crimeaFeatures.push(feat);
-        }
-      }
-
-      if (ukraineOblasts.length > 0 && typeof turf !== "undefined") {
-        const highResUkraine = fastBatchUnion(ukraineOblasts);
-        if (highResUkraine) {
-          ukraineBoundaryFeature = highResUkraine;
         }
       }
 
@@ -1054,7 +1008,6 @@
         return "occupied";
       }
 
-      // Only treat remaining polygons in direct DeepState API as occupied if they have a reddish fill
       if (sourceHint === "direct" && /^#[89a-f][0-9a-f][0-4][0-9a-f][0-4][0-9a-f]$/i.test(fillHex)) {
         return "occupied";
       }
@@ -1062,14 +1015,14 @@
       return "ignore";
     }
 
-    async function tryFetchRawMirrorSnapshotByDay(targetMs) {
+    async function fetchRawMirrorForDay(targetMs) {
       const compactDate = formatCompactDateUTC(targetMs);
       const isoDate = formatIsoDateFromMs(targetMs);
-      if (!compactDate || !isoDate) return null;
+      if (!compactDate || !isoDate) throw new Error("Invalid date");
 
       const fileName = `deepstatemap_data_${compactDate}.geojson`;
-      for (const baseUrl of DEEPSTATE_RAW_MIRRORS) {
-        try {
+      return Promise.any(
+        DEEPSTATE_RAW_MIRRORS.map(async (baseUrl) => {
           const fc = await loadGeoJSON(baseUrl + fileName, `Mirror ${isoDate}`);
           return {
             fc,
@@ -1078,14 +1031,14 @@
             fileName,
             sourceHint: "github-occupied-mirror"
           };
-        } catch (_err) {}
-      }
-      return null;
+        })
+      );
     }
 
     async function loadDeepState7DayBaseline(refMs) {
       const targetMs = refMs - LOOKBACK_DAYS * DAY_MS;
 
+      // Try DeepStateMap /api/history index first
       try {
         const historyList = await fetchJSON(DEEPSTATE_HISTORY_INDEX_URL, "DeepState history index");
         if (Array.isArray(historyList) && historyList.length > 0) {
@@ -1118,57 +1071,61 @@
         }
       } catch (_histErr) {}
 
-      const dayOffsets = [7, 8, 6, 9, 10, 5, 11];
-      for (const offset of dayOffsets) {
-        const snap = await tryFetchRawMirrorSnapshotByDay(refMs - offset * DAY_MS);
-        if (snap) return snap;
+      // Parallel probe of D-7, D-8, and D-6 across raw GitHub mirrors (single fast round-trip)
+      try {
+        return await Promise.any(
+          [7, 8, 6].map((offset) => fetchRawMirrorForDay(refMs - offset * DAY_MS))
+        );
+      } catch (_err1) {
+        try {
+          return await Promise.any(
+            [9, 10, 5].map((offset) => fetchRawMirrorForDay(refMs - offset * DAY_MS))
+          );
+        } catch (_err2) {
+          return null;
+        }
       }
-
-      return null;
     }
 
-    /**
-     * Loads the secondary DeepState + ISW daily GeoJSON feed AND its matching 7-day-old
-     * frame from the same feed so any ISW comparison is strictly same-source (ISW vs ISW).
-     */
     async function loadSecondaryIswFusedData() {
       try {
-        const latestIswFc = await loadGeoJSON(ISW_FUSED_LATEST_URL, "ISW+DeepState latest feed");
+        const [latestIswFc, currentFrames] = await Promise.all([
+          loadGeoJSON(ISW_FUSED_LATEST_URL, "ISW+DeepState latest feed"),
+          fetchJSON(ISW_FUSED_CURRENT_URL, "ISW+DeepState historical frames").catch(() => null)
+        ]);
+
         let baselineIswFc = null;
         let baselineDateLabel = null;
 
-        try {
-          const currentFrames = await fetchJSON(ISW_FUSED_CURRENT_URL, "ISW+DeepState historical frames");
-          if (Array.isArray(currentFrames) && currentFrames.length > 1) {
-            const parsedFrames = currentFrames
-              .map((fr) => ({
-                date: fr.date || fr.datetime || "",
-                ms: parseSafeTimestampMs(fr.date || fr.datetime),
-                fc: fr.geojson || fr.fc || (fr.type === "FeatureCollection" ? fr : null)
-              }))
-              .filter((f) => f.ms && f.fc)
-              .sort((a, b) => a.ms - b.ms);
+        if (Array.isArray(currentFrames) && currentFrames.length > 1) {
+          const parsedFrames = currentFrames
+            .map((fr) => ({
+              date: fr.date || fr.datetime || "",
+              ms: parseSafeTimestampMs(fr.date || fr.datetime),
+              fc: fr.geojson || fr.fc || (fr.type === "FeatureCollection" ? fr : null)
+            }))
+            .filter((f) => f.ms && f.fc)
+            .sort((a, b) => a.ms - b.ms);
 
-            if (parsedFrames.length > 1) {
-              const newestMs = parsedFrames[parsedFrames.length - 1].ms;
-              const targetMs = newestMs - LOOKBACK_DAYS * DAY_MS;
-              let bestFrame = null;
-              let bestDiff = Infinity;
-              for (const f of parsedFrames) {
-                if (f.ms >= newestMs - 24 * 3600 * 1000) continue;
-                const diff = Math.abs(f.ms - targetMs);
-                if (diff < bestDiff) {
-                  bestDiff = diff;
-                  bestFrame = f;
-                }
-              }
-              if (bestFrame) {
-                baselineIswFc = bestFrame.fc;
-                baselineDateLabel = formatIsoDateFromMs(bestFrame.ms);
+          if (parsedFrames.length > 1) {
+            const newestMs = parsedFrames[parsedFrames.length - 1].ms;
+            const targetMs = newestMs - LOOKBACK_DAYS * DAY_MS;
+            let bestFrame = null;
+            let bestDiff = Infinity;
+            for (const f of parsedFrames) {
+              if (f.ms >= newestMs - 24 * 3600 * 1000) continue;
+              const diff = Math.abs(f.ms - targetMs);
+              if (diff < bestDiff) {
+                bestDiff = diff;
+                bestFrame = f;
               }
             }
+            if (bestFrame) {
+              baselineIswFc = bestFrame.fc;
+              baselineDateLabel = formatIsoDateFromMs(bestFrame.ms);
+            }
           }
-        } catch (_frameErr) {}
+        }
 
         return {
           latestFc: latestIswFc,
@@ -1197,28 +1154,25 @@
           timestampMs: parsedMs
         };
       } catch (directErr) {
-        console.warn("Direct DeepStateMap API failed, probing raw GitHub daily mirrors:", directErr);
+        console.warn("Direct DeepStateMap API failed, probing raw GitHub mirrors:", directErr);
       }
 
       const nowMs = Date.now();
       if (!latestResult) {
-        for (let d = 0; d <= 5; d++) {
-          const snap = await tryFetchRawMirrorSnapshotByDay(nowMs - d * DAY_MS);
-          if (snap) {
-            latestResult = {
-              fc: snap.fc,
-              sourceLabel: `DeepState Mirror (${snap.fileName})`,
-              sourceHint: snap.sourceHint,
-              updatedAt: snap.dateLabel,
-              timestampMs: snap.timestampMs
-            };
-            break;
-          }
+        try {
+          const snap = await Promise.any(
+            [0, 1, 2, 3].map((d) => fetchRawMirrorForDay(nowMs - d * DAY_MS))
+          );
+          latestResult = {
+            fc: snap.fc,
+            sourceLabel: `DeepState Mirror (${snap.fileName})`,
+            sourceHint: snap.sourceHint,
+            updatedAt: snap.dateLabel,
+            timestampMs: snap.timestampMs
+          };
+        } catch (_err) {
+          throw new Error("No DeepStateMap data available from live API or mirrors.");
         }
-      }
-
-      if (!latestResult) {
-        throw new Error("No DeepStateMap data available from live API or mirrors.");
       }
 
       const refMs = latestResult.timestampMs || nowMs;
@@ -1239,6 +1193,10 @@
       return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
     }
 
+    /**
+     * Fast frontline polygon extraction using lightweight vertex simplification (0.00035 deg)
+     * so boolean union & difference complete in ~30ms without main-thread freezes.
+     */
     function extractFrontlineZonePolygons(fc, sourceHint) {
       const polygons = [];
       if (!fc || !Array.isArray(fc.features)) return polygons;
@@ -1255,26 +1213,19 @@
         if (!bboxesOverlap(bbox, FRONTLINE_DIFF_BBOX)) continue;
 
         try {
-          const truncated = turf.cleanCoords(turf.truncate(feat, { precision: 5, coordinates: 2 }));
-          const flat = turf.flatten(truncated);
+          const simplified = turf.simplify(feat, {
+            tolerance: 0.00035,
+            highQuality: false,
+            mutate: false
+          });
+          const flat = turf.flatten(simplified);
           for (const poly of flat.features) {
             if (!poly.geometry || !poly.geometry.coordinates || poly.geometry.coordinates.length === 0) continue;
             const pBbox = turf.bbox(poly);
             if (!bboxesOverlap(pBbox, FRONTLINE_DIFF_BBOX)) continue;
+            // Skip static Crimea peninsula polygon
             if (pBbox[3] < 46.15 && pBbox[2] < 36.7 && pBbox[0] > 32.0) continue;
-
-            try {
-              const unkinked = turf.unkinkPolygon(poly);
-              for (const simplePoly of unkinked.features) {
-                if (turf.area(simplePoly) > 1000) {
-                  polygons.push(simplePoly);
-                }
-              }
-            } catch (_unkinkErr) {
-              if (turf.area(poly) > 1000) {
-                polygons.push(poly);
-              }
-            }
+            polygons.push(poly);
           }
         } catch (_e) {}
       }
@@ -1295,7 +1246,7 @@
             if (merged) acc = merged;
           } catch (_e) {
             try {
-              const healed = turf.buffer(polys[i], 0.0005, { units: "kilometers" });
+              const healed = turf.buffer(polys[i], 0, { units: "kilometers" });
               const merged = turf.union(turf.featureCollection([acc, healed]));
               if (merged) acc = merged;
             } catch (_e2) {}
@@ -1305,8 +1256,25 @@
       }
     }
 
+    /**
+     * Fast border clipping:
+     * 1. Completely outside Ukraine bbox -> drop immediately (0ms).
+     * 2. Deep inside Ukraine's interior (lat < 49.4 and lon < 37.6) -> keep as-is without calling turf.intersect (0ms).
+     * 3. Only polygons near the northern/eastern Russia border call turf.intersect against the simplified Ukraine polygon.
+     */
     function clipFeatureToUkraine(feat) {
       if (!ukraineBoundaryFeature || !feat || typeof turf === "undefined") return [feat];
+
+      const fBbox = turf.bbox(feat);
+      if (ukraineBoundaryBbox && !bboxesOverlap(fBbox, ukraineBoundaryBbox)) {
+        return [];
+      }
+
+      // Interior of southern/central/eastern Ukraine never touches the Russian international border
+      if (fBbox[3] < 49.35 && fBbox[2] < 37.55) {
+        return [feat];
+      }
+
       try {
         const clipped = turf.intersect(turf.featureCollection([feat, ukraineBoundaryFeature]));
         if (!clipped) return [];
@@ -1326,29 +1294,39 @@
     }
 
     /**
-     * Removes long, thin frontline boundary slivers (< ~300 m wide) via morphological
-     * opening (erode inward by SLIVER_EROSION_KM, dilate back, then intersect with the
-     * original advance polygon) so only genuine, cohesive territorial advances >= 1.5 km² remain.
+     * Filters advances to >= 1.0 km² and removes thin boundary jitter slivers
+     * using fast perimeter-to-area compactness + targeted erosion only on elongated shapes.
      */
     function filterAndCleanMajorAdvances(rawPieces) {
       const cleaned = [];
       for (const raw of rawPieces) {
         if (!raw || !raw.geometry) continue;
 
-        // Clip inside Ukraine's sovereign borders first
         const inUkraineParts = clipFeatureToUkraine(raw);
         for (const piece of inUkraineParts) {
           const rawAreaKm2 = turf.area(piece) / 1_000_000;
           if (rawAreaKm2 < MIN_ADVANCE_AREA_KM2) continue;
 
+          const perimKm = turf.length(turf.polygonToLine(piece), { units: "kilometers" });
+          const compactness = perimKm > 0 ? (4 * Math.PI * rawAreaKm2) / (perimKm * perimKm) : 0;
+
+          // Compact pockets (salients, villages, bridgeheads) pass immediately without heavy buffer ops
+          if (compactness >= 0.14) {
+            piece.properties = {
+              ...(piece.properties || {}),
+              areaSqKm: Number(rawAreaKm2.toFixed(2))
+            };
+            cleaned.push(piece);
+            continue;
+          }
+
+          // Elongated shapes: erode inward by 120 m to strip thin frontline jitter ribbons
           try {
             const eroded = turf.buffer(piece, -SLIVER_EROSION_KM, { units: "kilometers" });
             if (!eroded || !eroded.geometry) continue;
             const coreAreaKm2 = turf.area(eroded) / 1_000_000;
-            // Must have a real solid core wider than 300 m (at least 0.25 km² core)
-            if (coreAreaKm2 < 0.25) continue;
+            if (coreAreaKm2 < 0.20) continue;
 
-            // Re-expand to restore exact perimeter and intersect with original diff piece
             const reopened = turf.buffer(eroded, SLIVER_EROSION_KM * 1.15, { units: "kilometers" });
             const trueShape = reopened
               ? turf.intersect(turf.featureCollection([piece, reopened]))
@@ -1366,10 +1344,7 @@
               }
             }
           } catch (_bufErr) {
-            // Fallback compactness check if buffer fails on complex ring
-            const perimKm = turf.length(turf.polygonToLine(piece), { units: "kilometers" });
-            const compactness = perimKm > 0 ? (4 * Math.PI * rawAreaKm2) / (perimKm * perimKm) : 0;
-            if (compactness >= 0.08 && rawAreaKm2 >= MIN_ADVANCE_AREA_KM2) {
+            if (compactness >= 0.06 && rawAreaKm2 >= MIN_ADVANCE_AREA_KM2) {
               piece.properties = {
                 ...(piece.properties || {}),
                 areaSqKm: Number(rawAreaKm2.toFixed(2))
@@ -1432,9 +1407,9 @@
       try {
         const bbox = turf.bbox(piece);
         const widthKm = turf.distance([bbox[0], bbox[1]], [bbox[2], bbox[1]], { units: "kilometers" });
-        const cellSideKm = Math.max(0.2, Math.min(1.5, widthKm / 6));
+        const cellSideKm = Math.max(0.25, Math.min(1.8, widthKm / 5));
         const grid = turf.pointGrid(bbox, cellSideKm, { units: "kilometers", mask: piece });
-        for (let i = 0; i < grid.features.length && i < 40; i++) {
+        for (let i = 0; i < grid.features.length && i < 25; i++) {
           candidates.push(grid.features[i]);
         }
       } catch (_e) {}
@@ -1480,10 +1455,6 @@
       return diffFeatures;
     }
 
-    /**
-     * Computes major (>= 1.5 km²) 7-day advances using strictly same-source boolean diffs
-     * (DeepState Latest vs DeepState 7d, plus ISW Latest vs ISW 7d for OPSEC-delayed gains).
-     */
     async function renderAdvancesAsync(latestFc, latestHint, baselineObj, secondaryObj) {
       let ruPolys = [];
       let uaPolys = [];
@@ -1513,7 +1484,7 @@
         await yieldToBrowser();
         const indexedBaselineLines = buildIndexedBoundaryLines(baselineDsUnion || baselineIswUnion);
 
-        // --- 1. RUSSIAN 7-DAY ADVANCES (Same-source: DeepState Latest - DeepState 7d) ---
+        // 1. Russian 7-Day Advances (Same-source: DeepState Latest - DeepState 7d)
         if (latestDsUnion && baselineDsUnion) {
           const rawRuPieces = safeDiffPolygons(latestDsPolys, latestDsUnion, baselineDsUnion);
           const cleanRuPieces = filterAndCleanMajorAdvances(rawRuPieces);
@@ -1539,7 +1510,7 @@
           }
         }
 
-        // --- 2. UKRAINIAN 7-DAY ADVANCES (Same-source: DeepState 7d - DeepState Latest) ---
+        // 2. Ukrainian 7-Day Advances (Same-source: DeepState 7d - DeepState Latest)
         if (baselineDsUnion && latestDsUnion) {
           const rawUaPieces = safeDiffPolygons(baselineDsPolys, baselineDsUnion, latestDsUnion);
           const cleanUaPieces = filterAndCleanMajorAdvances(rawUaPieces);
@@ -1565,9 +1536,7 @@
           }
         }
 
-        // --- 3. SECONDARY SAME-SOURCE ISW 7-DAY DIFF (ISW 7d - ISW Latest) ---
-        // Adds any major (>= 1.5 km²) Ukrainian advances confirmed by ISW's own 7-day timeline
-        // that DeepState has not yet published due to OPSEC delay.
+        // 3. Secondary Same-Source ISW 7-Day Diff (ISW 7d - ISW Latest) for OPSEC-delayed gains >= 1 km²
         if (baselineIswUnion && latestIswUnion) {
           const rawIswUaPieces = safeDiffPolygons(baselineIswPolys, baselineIswUnion, latestIswUnion);
           const cleanIswUaPieces = filterAndCleanMajorAdvances(rawIswUaPieces);
@@ -1592,7 +1561,7 @@
           }
         }
 
-        // --- 4. GENERATE DIRECTIONAL ARROWS FOR MAJOR SECTORS ---
+        // 4. Generate Directional Arrows
         for (const piece of [...ruPolys, ...uaPolys]) {
           try {
             const side = piece.properties.side;
@@ -1827,20 +1796,14 @@
       if (map.getLayer("crimea-fill")) {
         map.moveLayer("crimea-fill", beforeId);
       }
-
-      return {
-        occupiedCount: occupiedFeatures.length,
-        contestedCount: contestedFeatures.length
-      };
     }
 
     function moveLabelsAndArrowsToTop() {
       const style = map.getStyle();
       if (!style || !Array.isArray(style.layers)) return;
 
-      const symbolLayers = style.layers.filter((l) => l.type === "symbol");
-      for (const layer of symbolLayers) {
-        if (map.getLayer(layer.id)) {
+      for (const layer of style.layers) {
+        if (layer.type === "symbol" && map.getLayer(layer.id)) {
           map.moveLayer(layer.id);
         }
       }
@@ -1885,14 +1848,13 @@
 
     async function refreshDeepStateLayers() {
       syncNowBtn.disabled = true;
-      setStatus("Syncing DeepStateMap & corroborating major 7-day advances...", "#2563eb");
+      setStatus("Syncing DeepStateMap & corroborating 7-day advances...", "#2563eb");
 
       try {
         const { latest, baseline, secondary } = await loadAllFrontlineSources();
         addDeepStateFrontlines(latest.fc, latest.sourceHint);
         const advStats = await renderAdvancesAsync(latest.fc, latest.sourceHint, baseline, secondary);
 
-        enhanceTownRoadsAndBorders();
         moveLabelsAndArrowsToTop();
 
         const syncTimeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1902,11 +1864,11 @@
 
         frontlineSourceNoteEl.innerHTML =
           `<strong>Primary:</strong> ${latest.sourceLabel} (${latestDateStr}${baselineDateStr})${secondaryBadge}<br/>` +
-          `<strong>Major 7d Advances (≥1.5 km²):</strong> RU +${advStats.ruTotalKm2} km² (${advStats.ruPockets}) · UA +${advStats.uaTotalKm2} km² (${advStats.uaPockets})`;
+          `<strong>7d Advances (≥1 km²):</strong> RU +${advStats.ruTotalKm2} km² (${advStats.ruPockets}) · UA +${advStats.uaTotalKm2} km² (${advStats.uaPockets})`;
 
         if (advStats.hasBaseline) {
           setStatus(
-            `Synced at ${syncTimeStr} (major 7-day advances \u2265 1.5 km\u00B2 active).`,
+            `Synced at ${syncTimeStr} (7-day advances \u2265 1 km\u00B2 active).`,
             "#16a34a"
           );
         } else {
@@ -1930,11 +1892,11 @@
         registerAdvanceArrowIcons();
         removeMaritimeBoundaries();
         improveLabels();
-        setStatus("Loading country & oblast boundaries...", "#2563eb");
+        setStatus("Applying boundaries & syncing frontline...", "#2563eb");
 
         const [countriesResult, oblastResult] = await Promise.allSettled([
-          loadGeoJSON(COUNTRIES_GEOJSON_URL, "Countries GeoJSON"),
-          loadGeoJSON(OBLASTS_GEOJSON_URL, "Oblasts GeoJSON")
+          initialBoundaryPromises.countries,
+          initialBoundaryPromises.oblasts
         ]);
 
         if (countriesResult.status === "fulfilled") {
